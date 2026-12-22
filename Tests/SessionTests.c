@@ -1,5 +1,6 @@
 #include "Fake.h"
 #include "Session.h"
+#include "Policy.h"
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -7,7 +8,15 @@
 #include <unistd.h>
 
 static _Atomic uint64_t now;
+static _Atomic int sensor;
 static uint64_t clock_millis(void) { return atomic_load(&now); }
+static KzIO read_temperature(void *ctx,uint32_t key,KzValue *value) {
+    if (key!=TEMP_KEY) return read_fake(ctx,key,value);
+    int temp=atomic_load(&sensor);
+    if (!temp) return KZ_ABSENT;
+    *value=real((float)temp);
+    return KZ_FOUND;
+}
 typedef struct {
     int client, worker;
     volatile sig_atomic_t stop;
@@ -34,6 +43,8 @@ static void start(Harness *h, bool arm, int n, bool mirror) {
     h->fake.mirror=mirror;
     h->service=(KzService){h->worker,c.bus,clock_millis,&h->stop};
     atomic_store(&now,10000);
+    atomic_store(&sensor,48);
+    h->service.hardware.read=read_temperature;
     CHECK(!pthread_create(&h->thread,NULL,serve,h));
 }
 
@@ -88,8 +99,70 @@ static void end(Harness *h,KzError why) {
     finished(h,why);
 }
 
+static void policy_ping(Harness *h, int degrees, bool boost) {
+    atomic_store(&sensor,degrees);
+    atomic_fetch_add(&now,1200);
+    KzRequest request={.protocol=KZ_PROTOCOL,.action=KZ_PING,.policyFlags=boost?KZ_BOOST:0};
+    CHECK(kz_send(h->client,&request,sizeof(request)));
+}
+
+static void run_policy(Harness *h,bool arm,int n,bool curve) {
+    start(h,arm,n,true);
+    KzRequest request={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.policyFlags=curve?KZ_CURVE:0};
+    CHECK(kz_send(h->client,&request,sizeof(request)));
+    expect(h,KZ_STARTING);
+    CHECK(expect(h,KZ_ARMED).secondsLeft==300);
+    policy_ping(h,56,!curve);
+    expect(h,KZ_STARTING);
+    CHECK(expect(h,KZ_ACTIVE).secondsLeft<300);
+    if (curve) {
+        policy_ping(h,53,false); // Below the start threshold, still above the return threshold.
+        expect(h,KZ_ACTIVE);
+        policy_ping(h,53,true);
+        expect(h,KZ_STARTING);
+        expect(h,KZ_ACTIVE);
+    }
+    policy_ping(h,50,false);
+    expect(h,KZ_STARTING);
+    expect(h,KZ_ARMED);
+    policy_ping(h,50,true);
+    expect(h,KZ_STARTING);
+    expect(h,KZ_ACTIVE);
+    policy_ping(h,85,true);
+    end(h,KZ_HOT);
+    for (int i=0;i<n;i++) {
+        int peak=arm?6100+i:6000+i;
+        CHECK(kz_decode_rpm(look(&h->fake,kz_fan_key(i,'A','c')))==peak);
+    }
+}
+
+static void test_curve(void) {
+    KzPolicy p={0};
+    CHECK(kz_policy_step(&p,true,false,54,100)==0);
+    CHECK(kz_policy_step(&p,true,false,55,200)==30);
+    CHECK(kz_policy_step(&p,true,false,52,300)==30);
+    CHECK(kz_policy_step(&p,true,false,78,400)==100);
+    CHECK(kz_policy_step(&p,true,false,55,5300)==100);
+    CHECK(kz_policy_step(&p,true,false,55,5400)==88);
+    CHECK(kz_policy_step(&p,true,false,55,10400)==76);
+    CHECK(kz_policy_step(&p,true,false,51,11000)==0);
+    CHECK(kz_policy_step(&p,true,false,52,11100)==0);
+    CHECK(kz_policy_step(&p,false,true,40,11200)==100);
+    CHECK(kz_policy_step(&p,false,true,-1,11300)==0);
+    KzSnapshot system={.count=2,.fans={
+        {.rpm=3600,.minimum=1200,.maximum=6000,.target=3500},
+        {.rpm=3000,.minimum=1300,.maximum=6450,.target=4050}
+    }};
+    int rpm[KZ_MAX_FANS];
+    kz_policy_goals(&system,30,rpm);
+    CHECK(rpm[0]==3600 && rpm[1]==4050);
+    kz_policy_goals(&system,100,rpm);
+    CHECK(rpm[0]==6000 && rpm[1]==6450);
+}
+
 int main(void) {
     signal(SIGPIPE,SIG_IGN);
+    test_curve();
     Harness h;
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) {
         start(&h,arm,n,true); apply(&h,n);
@@ -156,6 +229,17 @@ int main(void) {
         CHECK(kz_send(h.client,&bad,sizeof(bad))); expect(&h,KZ_STARTING); end(&h,KZ_INVALID);
         CHECK(!h.fake.writes);
         start(&h,arm,n,true); action(&h,KZ_STOP); end(&h,KZ_OK); CHECK(!h.fake.writes);
+        run_policy(&h,arm,n,false);
+        run_policy(&h,arm,n,true);
+
+        start(&h,arm,n,true);
+        KzRequest armed={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.policyFlags=KZ_CURVE};
+        CHECK(kz_send(h.client,&armed,sizeof(armed)));
+        expect(&h,KZ_STARTING); expect(&h,KZ_ARMED);
+        policy_ping(&h,0,true);
+        end(&h,KZ_SENSOR);
+        CHECK(!h.fake.writes);
     }
     puts("PASS IPC: 44 one/two-fan sessions, rapid edits, stop, timeout, disconnect, stall, expiry, malformed input");
+    puts("PASS smart cooling: 12 one/two-fan sessions, max override, cooldown, re-arm, heat and sensor loss");
 }

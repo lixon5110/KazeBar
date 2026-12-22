@@ -18,6 +18,7 @@
   <symbol id="power" viewBox="0 0 24 24"><path d="M12 2.5v9m5.5-5.4a8.6 8.6 0 1 1-11 0"/></symbol>
   <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
   <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="curveIcon" viewBox="0 0 24 24"><path d="M3 4v15h18M7 15l4-5 3 2 5-7"/></symbol>
   <symbol id="back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
   <symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.2"/></symbol>
   <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 1.8M12 17v.2"/></symbol>
@@ -27,6 +28,7 @@
   <button id="backBtn" class="text-btn" hidden><svg><use href="#back"/></svg>返回</button>
   <strong id="pageTitle" hidden>设置</strong>
   <div class="header-actions">
+    <button id="rulesBtn" class="icon" aria-label="智能调速" title="智能调速"><svg><use href="#curveIcon"/></svg></button>
     <button id="options" class="icon" aria-label="设置" title="设置 (⌘,)"><svg><use href="#gear"/></svg></button>
     <button id="closeBtn" class="icon" aria-label="收起面板" title="收起面板 (Esc)"><svg><use href="#close"/></svg></button>
   </div>
@@ -71,6 +73,23 @@
   <h2>权限与保护</h2>
   <p class="help">查看转速无需授权。开始手动调速时，macOS 会请求管理员确认。不会保存密码，也不安装常驻服务。</p>
   <p class="help">温度达到 85 °C、系统热压力过高或监测中断时，会自动尝试交还控制权。</p>
+</section>
+<section id="rulesPage" hidden>
+  <div id="rulesContent">
+    <label class="setting">温度曲线<input type="checkbox" role="switch" id="curveEnabled"></label>
+    <p class="help">55 °C 开始提速，78 °C 达到最高转速。降温时逐步减速，降到 51 °C 后交还系统。</p>
+    <div class="setting rules-heading">
+      <span>打开应用时全速</span>
+      <button id="addRule" class="text-btn">＋ 添加应用</button>
+    </div>
+    <p id="noRules" class="help">还没有添加应用。</p>
+    <ul id="ruleList" aria-label="触发全速的应用"></ul>
+    <p class="help">规则在应用运行期间生效，多个应用中任意一个运行就会触发。</p>
+  </div>
+  <div id="ruleActions">
+    <p id="ruleStatus" class="help" role="status"></p>
+    <button class="primary" id="arm">启用智能调速</button>
+  </div>
 </section>
 <footer>
   <button id="duration" class="text-btn" title="设置自动恢复时间"><svg><use href="#timer"/></svg><span id="durationLabel">15 分钟后恢复</span><svg class="small"><use href="#down"/></svg></button>

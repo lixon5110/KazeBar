@@ -20,7 +20,7 @@
         fprintf(stderr,"Panel failed to start: ready %d, visible %d, policy %ld\n",_ready,_panel.visible,(long)NSApp.activationPolicy);
         exit(2);
     }
-    if (index==6) {
+    if (index==7) {
         [self hidePanel];
         if (_panel.visible) exit(3);
         [_prefs setBool:NO forKey:PrefVisible];
@@ -32,11 +32,13 @@
         [self configureStatus];
         if (!_item.button || !_item.button.image.template) exit(6);
         puts("PASS AppKit: accessory, close, hide icon, reopen and restore icon");
+        _rules=@[];
+        [_prefs setBool:YES forKey:PrefCurve];
         [self smokeFixtures:2];
         [self smokeSession:0];
         return;
     }
-    NSArray *names=@[@"single-light",@"dual-light",@"dual-dark",@"single-dark",@"settings",@"fanless"];
+    NSArray *names=@[@"single-light",@"dual-light",@"dual-dark",@"single-dark",@"settings",@"fanless",@"rules"];
     BOOL dark=index==2 || index==3;
     NSApp.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
     int fans=index==5?0:((index==1||index==2)?2:1);
@@ -45,16 +47,18 @@
     [self smokeFixtures:fans];
     if (index==4) [_web evaluateJavaScript:@"document.getElementById('options').click()" completionHandler:nil];
     if (index==5) [_web evaluateJavaScript:@"document.getElementById('backBtn').click()" completionHandler:nil];
+    if (index==6) [_web evaluateJavaScript:@"document.getElementById('rulesBtn').click()" completionHandler:nil];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         NSString *probe=@"(()=>{const m=document.querySelector('main:not([hidden]),section:not([hidden])');"
              "return [document.querySelectorAll('.dial').length,m.scrollHeight-m.clientHeight,m.scrollWidth-m.clientWidth,"
              "document.getElementById('quit').getBoundingClientRect().height,matchMedia('(prefers-color-scheme: dark)').matches,"
-             "!document.getElementById('settings').hidden]})()";
+             "!document.getElementById('settings').hidden,!document.getElementById('rulesPage').hidden]})()";
         [self->_web evaluateJavaScript:probe completionHandler:^(id response,NSError *err){
             NSArray *v=response;
             NSLog(@"Stage %@ -> %@, error %@",names[index],v,err);
-            if (err || v.count!=6 || [v[0] intValue]!=fans || [v[1] intValue]>1 ||
-                [v[2] intValue]>1 || [v[3] intValue]<20 || [v[4] boolValue]!=dark || [v[5] boolValue]!=(index==4)) exit(7);
+            if (err || v.count!=7 || [v[0] intValue]!=fans || [v[1] intValue]>1 ||
+                [v[2] intValue]>1 || [v[3] intValue]<20 || [v[4] boolValue]!=dark ||
+                [v[5] boolValue]!=(index==4) || [v[6] boolValue]!=(index==6)) exit(7);
             WKSnapshotConfiguration *snapshot=[WKSnapshotConfiguration new];
             snapshot.snapshotWidth=@(panelWidth*2);
             [self->_web takeSnapshotWithConfiguration:snapshot completionHandler:^(NSImage *image,NSError *error) {
@@ -78,7 +82,7 @@
     }
     switch(stage) {
         case 0:
-            [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
+            [_web evaluateJavaScript:@"document.getElementById('backBtn').click();document.getElementById('apply').click()" completionHandler:nil];
             stage++;
             break;
         case 1:
@@ -97,7 +101,7 @@
         case 3:
             if (_phase==Idle && _peer<0 && !_activity) {
                 puts("PASS native round trip: panel, AppleScript, authenticated socket, set, update, restore");
-                [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
+                [_web evaluateJavaScript:@"document.getElementById('backBtn').click();document.getElementById('apply').click()" completionHandler:nil];
                 stage++;
             }
             break;
@@ -108,11 +112,41 @@
             if (_phase==Idle && _peer<0 && !_activity && _issue==KZ_SLEEP) {
                 [self didWake:nil];
                 puts("PASS native round trip: simulated sleep and fresh monitoring after wake");
-                [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
+                [_web evaluateJavaScript:@"document.getElementById('rulesBtn').click();document.getElementById('arm').click()" completionHandler:nil];
                 stage++;
             }
             break;
         case 6:
+            if (_phase==Armed && _smart) {
+                NSRunningApplication *fixture=nil;
+                for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+                    if (app.bundleIdentifier.length && !app.terminated) { fixture=app; break; }
+                }
+                if (!fixture.bundleIdentifier.length) exit(14);
+                _rules=@[@{@"id":fixture.bundleIdentifier,@"name":@"测试应用"}];
+                stage++;
+            }
+            break;
+        case 7:
+            if (_phase==Active && _smart && _matchedApp) {
+                _rules=@[];
+                stage++;
+            }
+            break;
+        case 8:
+            if (_phase==Armed && _smart && !_matchedApp) {
+                [_web evaluateJavaScript:@"document.getElementById('arm').click()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 9:
+            if (_phase==Idle && !_smart && _issue==KZ_OK) {
+                puts("PASS native smart cooling: armed, matched app, released, stopped");
+                [_web evaluateJavaScript:@"document.getElementById('backBtn').click();document.getElementById('apply').click()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 10:
             if (_phase==Active) {
                 quitUnderTest=YES;
                 [_web evaluateJavaScript:@"document.getElementById('quit').click()" completionHandler:nil];

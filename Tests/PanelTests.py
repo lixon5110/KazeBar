@@ -14,7 +14,8 @@ def fixture(n=2, **params):
     fans=[dict(rpm=2310 + 140*i,min=1200+50*i,max=6100+350*i,target=3100+200*i) for i in range(n)]
     base=dict(fans=fans,phase='auto',eligible='ok' if n else 'fanless',issue='ok',
               temp=48,thermal=0,remaining=828,visible=True,showRPM=False,
-              duration=900,linked=True,arch='arm64',version='0.1.0')
+              duration=900,linked=True,arch='arm64',version='0.2.0',
+              rules=[],curve=True,smart=False,matched='')
     return dict(base, **params)
 
 def test(browser, name):
@@ -142,6 +143,31 @@ def test(browser, name):
     get('#closeBtn').click();assert last()=={'type':'hide'}
     page.keyboard.press('Escape');assert last()=={'type':'hide'}
     get('#quit').click();assert last()=={'type':'quit'}
+    for scheme in ['light','dark']:
+        page.emulate_media(color_scheme=scheme)
+        rules=[{'id':'com.example.editor','name':'视频剪辑'}, {'id':'com.example.3d','name':'建模工具'}]
+        show(2,rules=rules)
+        get('#rulesBtn').click()
+        visible_ok((scheme,'rules'))
+        get('#addRule').click();assert last()=={'type':'addRule'}
+        get('#ruleList button').first.click();assert last()=={'type':'removeRule','id':'com.example.editor'}
+        get('#curveEnabled').click();assert last()=={'type':'curve','enabled':False}
+        get('#arm').click();assert last()=={'type':'arm'}
+        show(2,phase='armed',smart=True,rules=rules)
+        assert get('#addRule').is_disabled() and get('#curveEnabled').is_disabled()
+        assert '等待' in get('#ruleStatus').inner_text()
+        get('#backBtn').click()
+        assert get('#apply').is_hidden() and get('#automatic').is_enabled()
+        assert '待命' in get('#phase').inner_text()
+        show(2,phase='active',smart=True,matched='视频剪辑',eligible='inUse',rules=rules)
+        get('#rulesBtn').click()
+        assert '视频剪辑' in get('#ruleStatus').inner_text()
+        get('#arm').click();assert last()=={'type':'automatic'}
+        show(2,temp=-1)
+        assert get('#arm').is_disabled()
+        show(2,curve=False)
+        assert get('#arm').is_disabled()
+        get('#backBtn').click()
     show(2)
     for i in range(100):
         show(2,temp=40+i%20,thermal=0)

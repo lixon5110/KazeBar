@@ -40,7 +40,7 @@ header{height:56px;position:relative}
 #closeBtn svg{width:19px;height:19px;stroke-width:2}
 #backBtn{margin-left:-6px;gap:2px;color:var(--accent)}
 #pageTitle{position:absolute;left:50%;transform:translateX(-50%);font-size:15px}
-main,#settings{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;display:flex;flex-direction:column;padding:0 var(--edge)}
+main,#settings,#rulesPage{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;display:flex;flex-direction:column;padding:0 var(--edge)}
 main::-webkit-scrollbar,#settings::-webkit-scrollbar{width:4px}
 main::-webkit-scrollbar-thumb,#settings::-webkit-scrollbar-thumb{background:var(--track);border-radius:3px}
 #monitor{flex:1;display:flex;flex-direction:column}
@@ -121,6 +121,16 @@ footer{height:54px;border-top:1px solid var(--rule)}
 #quit svg{width:16px;height:16px;stroke-width:2.1}
 #build{font-size:12px;color:var(--quiet)}
 #settings{padding-bottom:14px}
+#rulesBtn[data-enabled=true]{color:var(--accent)}
+#actions:has(#apply[hidden]) #automatic{grid-column:1/-1}
+#rulesPage{overflow:hidden}
+#rulesContent{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding:0 2px 8px}
+.rules-heading{margin-top:13px;padding-top:8px;border-top:1px solid var(--rule)}
+#addRule{color:var(--accent)}
+#ruleList{list-style:none;margin:0;padding:0}
+#ruleList li{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:30px}
+#ruleList li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ruleActions{display:grid;gap:8px;border-top:1px solid var(--rule);padding:9px 0 12px}
 h2{font-size:12px;font-weight:550;color:var(--dim);margin:5px 0 4px}
 #settings h2:not(:first-child){margin-top:13px;padding-top:10px;border-top:1px solid var(--rule)}
 .setting{min-height:35px;font-weight:500}

@@ -10,7 +10,7 @@ core:
 	$(BUILD)/core
 session:
 	@mkdir -p $(BUILD)
-	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Core/Session.c Tests/SessionTests.c -pthread -o $(BUILD)/session
+	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Core/Session.c Core/Policy.c Tests/SessionTests.c -pthread -o $(BUILD)/session
 	$(BUILD)/session
 ui:
 	python3 Tests/PanelTests.py

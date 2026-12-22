@@ -14,9 +14,9 @@ cp Resources/Info.plist "$app/Contents/"
 cp Resources/KazeBar.icns "$app/Contents/Resources/"
 flags=(-arch "$arch" -mmacosx-version-min=13.0 -fobjc-arc -fblocks -std=gnu11 -O2
        -Wall -Wextra -Werror -Wno-deprecated-declarations -Wl,-dead_strip -I Core -I Native -I "$root")
-common=(Native/Hardware.m Native/Channel.c Core/Fan.c Core/Session.c Core/SMC.c
+common=(Native/Hardware.m Native/Channel.c Core/Fan.c Core/Session.c Core/Policy.c Core/SMC.c
         -framework IOKit -framework Foundation)
-gui=(Native/App.m -framework Cocoa -framework QuartzCore -framework WebKit)
+gui=(Native/App.m -framework Cocoa -framework QuartzCore -framework WebKit -framework UniformTypeIdentifiers)
 xcrun clang "${flags[@]}" -DKAZE_GUARD Native/Guard.m "${common[@]}" -o "$bin/KazeGuard"
 chmod 755 "$bin/KazeGuard"
 codesign --force --sign - --timestamp=none --identifier io.github.lixon5110.KazeBar.guard "$bin/KazeGuard"
@@ -34,7 +34,7 @@ if [[ "${KAZE_TEST_GUI:-0}" == 1 ]]; then
     test "$arch" = "$(uname -m)"
     mkdir -p "$root/screens" "$root/tests"
     bash Tests/GuardIntegrity.sh
-    xcrun clang "${flags[@]}" -DKAZE_GUARD Tests/MacGuard.c Native/Channel.c Core/Fan.c Core/Session.c -o "$root/Test Helper's Guard"
+    xcrun clang "${flags[@]}" -DKAZE_GUARD Tests/MacGuard.c Native/Channel.c Core/Fan.c Core/Session.c Core/Policy.c -o "$root/Test Helper's Guard"
     codesign --force --sign - --timestamp=none "$root/Test Helper's Guard"
     python3 Tools/payload.py "$root/tests/PanelPayload.h" "$root/Test Helper's Guard"
     xcrun clang -I "$root/tests" "${flags[@]}" -DKAZE_SMOKE "${gui[@]}" "${common[@]}" -o "$root/TestPanel"
