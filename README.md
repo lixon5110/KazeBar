@@ -15,17 +15,38 @@
 
 > 这是公开测试版。两版均已在 macOS 上构建并从 DMG 启动，调速与恢复使用模拟控制器验证，尚未实测物理风扇写入。部分机型或系统只允许查看转速。没有内置风扇的 Mac（如搭载 Apple 芯片的 MacBook Air）无需安装。
 
-## 软件截图
+## 软件截图 · 0.3 预览
+
+下方为即将发布的 0.3 版预览，当前下载提供 0.2 版。截图来自 macOS 上运行的 KazeBar 0.3 测试面板。温度、转速、应用规则和自检结果使用演示数据。点图可查看原图。
+
+### 单风扇与双风扇
 
 <p align="center">
-  <a href="docs/single-light.png"><img src="docs/single-light.png" width="187" alt="单风扇浅色面板，实时转速、目标滑杆和数值输入"></a>
-  <a href="docs/dual-dark.png"><img src="docs/dual-dark.png" width="187" alt="双风扇深色面板，联动调整、恢复计时和退出按钮"></a>
-  <a href="docs/settings.png"><img src="docs/settings.png" width="187" alt="设置页面，菜单栏图标、转速显示和自动恢复时间"></a>
-  <a href="docs/rules.png"><img src="docs/rules.png" width="187" alt="智能调速页面，温度曲线和应用全速规则"></a>
+  <a href="docs/single-light.png"><img src="docs/single-light.png" width="186" alt="浅色单风扇面板，实时转速与手动滑杆"></a>
+  <a href="docs/single-dark.png"><img src="docs/single-dark.png" width="186" alt="深色单风扇面板，手动目标和倒计时"></a>
+  <a href="docs/dual-light.png"><img src="docs/dual-light.png" width="186" alt="浅色双风扇面板，两个独立仪表和联动滑杆"></a>
+  <a href="docs/dual-dark.png"><img src="docs/dual-dark.png" width="186" alt="深色双风扇面板，目标已达和恢复并退出按钮"></a>
 </p>
-<p align="center">单风扇 · 双风扇 · 设置 · 智能调速<br><sub>截图来自 macOS 上运行的 KazeBar 测试面板，转速和温度使用模拟数据。点击图片可放大。</sub></p>
+
+### 智能调速与历史
+
+<p align="center">
+  <a href="docs/rules.png"><img src="docs/rules.png" width="248" alt="智能调速，按应用指定全速或性能模式"></a>
+  <a href="docs/curve.png"><img src="docs/curve.png" width="248" alt="拖动四个温度曲线节点，预览双风扇的目标转速"></a>
+  <a href="docs/history.png"><img src="docs/history.png" width="248" alt="查看温度和两只风扇五分钟内的转速变化"></a>
+</p>
+
+### 设置、自检与无风扇提示
+
+<p align="center">
+  <a href="docs/settings.png"><img src="docs/settings.png" width="248" alt="菜单栏显示、登录启动与定时恢复设置"></a>
+  <a href="docs/self-test.png"><img src="docs/self-test.png" width="248" alt="双风扇自检示例，逐只对比实测偏差并确认恢复系统调速"></a>
+  <a href="docs/fanless.png"><img src="docs/fanless.png" width="248" alt="没有检测到内置风扇时的提示和重新检测按钮"></a>
+</p>
 
 ## 安装
+
+<p align="center"><img src="docs/install.svg" width="560" alt="安装示意图，将左侧 KazeBar 拖进右侧的应用程序文件夹"></p>
 
 1. 在“下载”文件夹双击 DMG。把左侧的 **KazeBar** 拖入右侧的 **应用程序（Applications）**，等复制完成后推出磁盘映像。
 2. 从“应用程序”打开 KazeBar。点击菜单栏上的四叶风扇图标，就能展开或收起面板。应用不占用 Dock。
