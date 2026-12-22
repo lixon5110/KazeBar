@@ -1,0 +1,83 @@
+name: Attach verified DMGs to a release draft
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful macOS build run on main
+        required: true
+        type: string
+      tag:
+        description: Existing draft tag targeting the exact build commit
+        required: true
+        type: string
+      arm64_sha256:
+        description: Reviewed Apple Silicon DMG SHA-256
+        required: true
+        type: string
+      x86_64_sha256:
+        description: Reviewed Intel DMG SHA-256
+        required: true
+        type: string
+permissions: {}
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+      APPLE_HASH: ${{ inputs.arm64_sha256 }}
+      INTEL_HASH: ${{ inputs.x86_64_sha256 }}
+    steps:
+      - name: Verify build origin, successful tests and draft commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[a-zA-Z0-9.]+)?$ ]]
+          echo "VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+          [[ "$APPLE_HASH" =~ ^[a-f0-9]{64}$ && "$INTEL_HASH" =~ ^[a-f0-9]{64}$ ]]
+          build=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
+          jq -e --arg repo "$GH_REPO" '
+            .head_repository.full_name == $repo and .head_branch == "main" and
+            .event == "push" and .path == ".github/workflows/macos.yml" and
+            .status == "completed" and .conclusion == "success"
+          ' <<< "$build"
+          sha=$(jq -r .head_sha <<< "$build")
+          draft=$(gh api "repos/$GH_REPO/releases?per_page=100" | jq -er --arg tag "$TAG" --arg sha "$sha" '
+            .[] | select(.draft and .tag_name == $tag and .target_commitish == $sha) | .id')
+          [[ "$draft" =~ ^[0-9]+$ ]]
+          echo "DRAFT=$draft" >> "$GITHUB_ENV"
+      - name: Download only the two reviewed builds, verify and attach to draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          apple="KazeBar-$VERSION-Apple-Silicon-arm64.dmg"
+          intel="KazeBar-$VERSION-Intel-x86_64.dmg"
+          for arch in arm64 x86_64; do
+            gh run download "$RUN_ID" -n "KazeBar-$arch" -D "$arch"
+          done
+          cp "arm64/dist/$apple" "x86_64/dist/$intel" .
+          printf '%s  %s\n' "$APPLE_HASH" "$apple" "$INTEL_HASH" "$intel" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          for file in "$apple" "$intel" SHA256SUMS.txt; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            draft=$(gh api "repos/$GH_REPO/releases/$DRAFT")
+            jq -e --arg tag "$TAG" '.draft and .tag_name == $tag' <<< "$draft"
+            if ! jq -e --arg name "$file" '.assets[] | select(.name == $name)' <<< "$draft" >/dev/null; then
+              case "$file" in
+                "$apple") label="Apple 芯片版 · $file" ;;
+                "$intel") label="Intel 版 · $file" ;;
+                *) label="SHA-256 校验值 · $file" ;;
+              esac
+              gh release upload "$TAG" "$file#$label"
+            fi
+            gh api "repos/$GH_REPO/releases/$DRAFT" | jq -e --arg name "$file" --arg hash "$digest" '
+              .draft and any(.assets[]; .name == $name and .digest == $hash and .state == "uploaded")'
+          done
