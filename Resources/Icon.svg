@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024">
+  <path fill="#14786A" d="M512 100C690 100 779 100 847 168C924 245 924 334 924 512S924 779 856 847C779 924 690 924 512 924S245 924 177 856C100 779 100 690 100 512S100 245 168 177C245 100 334 100 512 100Z"/>
+  <g transform="translate(162 162) scale(7)" fill="#F6FBF8">
+    <path id="fin" d="M46 40C32 32 30 16 42 10c7-3.5 19-2.5 25 1.5 4 2.7 4.5 7 .5 10.5C59 30 56 33 54 40a12 12 0 0 0-8 0Z"/>
+    <use xlink:href="#fin" transform="rotate(90 50 50)"/>
+    <use xlink:href="#fin" transform="rotate(180 50 50)"/>
+    <use xlink:href="#fin" transform="rotate(270 50 50)"/>
+    <circle cx="50" cy="50" r="6.2"/>
+  </g>
+</svg>

@@ -1,0 +1,131 @@
+#include "Fake.h"
+#include <limits.h>
+
+static const int pair[] = {2900,3300};
+static void encoding(void) {
+    for (int rpm=0; rpm<=KZ_MAX_RPM; rpm++) {
+        KzValue a=fixed(rpm), b=real((float)rpm);
+        CHECK(kz_decode_rpm(&a)==rpm && kz_decode_rpm(&b)==rpm);
+        if (rpm) {
+            KzValue u=fixed(0),v=real(0);
+            CHECK(kz_encode_rpm(&u,rpm) && kz_encode_rpm(&v,rpm));
+            CHECK(!memcmp(&u,&a,sizeof(a)) && !memcmp(&v,&b,sizeof(b)));
+        }
+    }
+    KzValue v=real(NAN);
+    CHECK(kz_decode_rpm(&v)==-1 && kz_temperature(&v)==-1);
+    v=real(INFINITY); CHECK(kz_decode_rpm(&v)==-1);
+    v=real(-100); CHECK(kz_decode_rpm(&v)==-1);
+    v=real(20000); CHECK(kz_decode_rpm(&v)==-1);
+    v.size=2; CHECK(kz_decode_rpm(&v)==-1 && !kz_encode_rpm(&v,1400));
+    v=fixed(1234); CHECK(!kz_encode_rpm(&v,0) && !kz_encode_rpm(&v,16384));
+    v=word(1210); CHECK(kz_decode_rpm(&v)==1210 && !kz_encode_rpm(&v,1210));
+    v=word(82*256+128); v.type=KZ_SP78; CHECK(kz_temperature(&v)==83);
+    v.bytes[0]=255; CHECK(kz_temperature(&v)==-1);
+    CHECK(!kz_fan_key(-1,'M','d') && !kz_fan_key(10,'M','d'));
+    CHECK(kz_fan_key(9,'M','d')==KZ_KEY('F','9','M','d'));
+    CHECK(!strcmp(kz_error_key((KzError)-1),"unconfirmed"));
+}
+
+static void noWrite(void) {
+    Fake m; KzControl c = fake_open(&m,true,0);
+    CHECK(kz_set(&c,pair,2)==KZ_FANLESS && !m.writes);
+    c = fake_open(&m,true,11);
+    CHECK(kz_set(&c,pair,2)==KZ_READ_ONLY && !m.writes);
+    c = fake_open(&m,true,2);
+    m.missing=KZ_FNUM; CHECK(kz_set(&c,pair,2)==KZ_OFFLINE);
+    m.missing=kz_fan_key(0,'T','g'); CHECK(kz_set(&c,pair,2)==KZ_READ_ONLY);
+    m.missing=kz_fan_key(1,'M','x'); CHECK(kz_set(&c,pair,2)==KZ_READ_ONLY);
+    m.missing=kz_fan_key(1,'A','c'); CHECK(kz_set(&c,pair,2)==KZ_READ_ONLY);
+    m.missing=0; put(&m,kz_fan_key(1,'T','g'),word(1400));
+    CHECK(kz_set(&c,pair,2)==KZ_READ_ONLY && !m.writes);
+    c = fake_open(&m,true,2);
+    put(&m,KZ_TEST,byte(1)); CHECK(kz_set(&c,pair,2)==KZ_IN_USE);
+    put(&m,KZ_TEST,byte(0)); put(&m,kz_fan_key(1,'m','d'),byte(1));
+    CHECK(kz_set(&c,pair,2)==KZ_IN_USE && !m.writes);
+    c = fake_open(&m,false,2);
+    put(&m,KZ_MASK,word(1)); CHECK(kz_set(&c,pair,2)==KZ_IN_USE);
+    put(&m,KZ_MASK,word(0));
+    CHECK(kz_set(&c,pair,0)==KZ_INVALID && kz_set(&c,pair,3)==KZ_INVALID);
+    CHECK(kz_set(&c,NULL,2)==KZ_INVALID);
+    int bad[] = {INT_MIN,0,1199,6010,INT_MAX};
+    for (size_t i=0;i<sizeof(bad)/sizeof(*bad);++i)
+        CHECK(kz_set(&c,(int[]){1300,bad[i]},2)==KZ_INVALID);
+    m.pressure=2; CHECK(kz_set(&c,pair,2)==KZ_HOT);
+    m.pressure=0; put(&m,TEMP_KEY,real(87)); CHECK(kz_set(&c,pair,2)==KZ_HOT);
+    m.missing=TEMP_KEY; m.pressure=-1; CHECK(kz_set(&c,pair,2)==KZ_SENSOR);
+    CHECK(!m.writes);
+}
+
+static void intel(void) {
+    Fake m;
+    for (unsigned mask=0; mask<65536; mask+=4) {
+        KzControl c = fake_open(&m,false,2);
+        put(&m,KZ_MASK,word((int)mask));
+        CHECK(kz_set(&c,pair,2)==KZ_OK && c.active);
+        KzValue *v=look(&m,KZ_MASK);
+        CHECK((unsigned)(v->bytes[0]*256+v->bytes[1])==mask+3);
+        CHECK(kz_restore(&c) && !kz_claimed(&c));
+        CHECK((unsigned)(v->bytes[0]*256+v->bytes[1])==mask);
+    }
+    KzControl c=fake_open(&m,false,1);
+    m.missing=kz_fan_key(0,'M','d');
+    CHECK(kz_set(&c,pair,1)==KZ_OK && kz_restore(&c));
+    m.missing=KZ_MASK;
+    CHECK(kz_set(&c,pair,1)==KZ_OK && kz_restore(&c));
+}
+
+static void silicon(void) {
+    Fake m; KzControl c=fake_open(&m,true,2);
+    m.requireTest=true; m.rejectUntil=3000;
+    CHECK(kz_set(&c,pair,2)==KZ_OK && m.delayTotal==3000);
+    CHECK(look(&m,KZ_TEST)->bytes[0]==1);
+    CHECK(kz_check(&c,false)==KZ_OK && kz_check(&c,true)==KZ_STALLED);
+    put(&m,kz_fan_key(0,'A','c'),real(2900));
+    put(&m,kz_fan_key(1,'A','c'),real(3350));
+    CHECK(kz_check(&c,true)==KZ_OK);
+    CHECK(kz_set(&c,(int[]){1500,4200},2)==KZ_OK);
+    CHECK(kz_restore(&c) && !look(&m,KZ_TEST)->bytes[0]);
+    c=fake_open(&m,true,1);
+    m.missing=KZ_TEST;
+    CHECK(kz_set(&c,pair,1)==KZ_OK && kz_restore(&c));
+    m.missing=kz_fan_key(0,'m','d'); put(&m,kz_fan_key(0,'M','d'),byte(3));
+    CHECK(kz_set(&c,pair,1)==KZ_OK && kz_restore(&c));
+    CHECK(look(&m,kz_fan_key(0,'M','d'))->bytes[0]==3);
+    c=fake_open(&m,true,1); m.requireTest=true; m.cancel=true;
+    CHECK(kz_set(&c,pair,1)==KZ_CANCELLED && !kz_claimed(&c));
+    c=fake_open(&m,true,1); m.requireTest=true; m.hotDuringRequest=true;
+    CHECK(kz_set(&c,pair,1)==KZ_HOT && !kz_claimed(&c));
+}
+
+static void failures(void) {
+    Fake m; KzControl c;
+    for (int arm=0;arm<2;arm++) {
+        for (int i=0;i<2;i++) {
+            c=fake_open(&m,arm,2);
+            m.deny=kz_fan_key(i,'T','g');
+            CHECK(kz_set(&c,pair,2)==KZ_WRITE && !kz_claimed(&c));
+            CHECK(!look(&m,kz_fan_key(0,arm?'m':'M','d'))->bytes[0]);
+            CHECK(!look(&m,kz_fan_key(1,arm?'m':'M','d'))->bytes[0]);
+            c=fake_open(&m,arm,2); m.altered=kz_fan_key(i,'T','g');
+            CHECK(kz_set(&c,pair,2)==KZ_VERIFY && !kz_claimed(&c));
+        }
+        c=fake_open(&m,arm,2); m.shadow=true; m.deny=kz_fan_key(0,arm?'m':'M','d');
+        CHECK(kz_set(&c,pair,2)==KZ_WRITE && !kz_claimed(&c));
+        c=fake_open(&m,arm,2); m.mirror=true;
+        CHECK(kz_set(&c,pair,2)==KZ_OK && kz_check(&c,true)==KZ_OK);
+        m.ioError=TEMP_KEY; CHECK(kz_check(&c,true)==KZ_SENSOR);
+        m.ioError=kz_fan_key(0,'A','c'); CHECK(kz_check(&c,true)==KZ_SENSOR);
+        m.ioError=0; m.pressure=3; CHECK(kz_check(&c,true)==KZ_HOT);
+        m.pressure=0; put(&m,kz_fan_key(1,'T','g'),real(3000));
+        CHECK(kz_check(&c,false)==KZ_VERIFY);
+        m.failRestore=true; CHECK(!kz_restore(&c) && kz_claimed(&c));
+        CHECK(kz_set(&c,pair,2)==KZ_RESTORE);
+        m.failRestore=false; CHECK(kz_restore(&c) && !kz_claimed(&c));
+    }
+}
+
+int main(void) {
+    encoding(); noWrite(); intel(); silicon(); failures();
+    puts("PASS core: 16,384 RPM encodings, 16,384 masks, Intel + Apple Silicon, bounds and rollback");
+}

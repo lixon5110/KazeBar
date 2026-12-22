@@ -1,0 +1,539 @@
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+#import <WebKit/WebKit.h>
+#import <dispatch/dispatch.h>
+#import "Channel.h"
+#import "Hardware.h"
+#import "Session.h"
+#import "PanelPayload.h"
+
+#include <math.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#if defined(__arm64__) || defined(__aarch64__)
+#define KZ_ARCH @"arm64"
+#else
+#define KZ_ARCH @"x86_64"
+#endif
+
+static NSString *const PrefVisible=@"menuBarVisible";
+static NSString *const PrefRPM=@"menuBarRPM";
+static NSString *const PrefLink=@"linkFans";
+static NSString *const PrefDuration=@"seconds";
+static const CGFloat panelWidth=360, panelHeight=526;
+static NSString *statusName(KzError error) { return [NSString stringWithUTF8String:kz_error_key(error)]; }
+
+// One process for the GUI, with the same native menu item in light and dark mode.
+static NSImage *menuIcon(void) {
+    NSImage *icon=[NSImage imageWithSize:NSMakeSize(18,18) flipped:YES drawingHandler:^BOOL(NSRect rect) {
+        (void)rect;
+        NSBezierPath *blade=[NSBezierPath bezierPath];
+        [blade moveToPoint:NSMakePoint(8.26,7.1)];
+        [blade curveToPoint:NSMakePoint(7.52,1.36) controlPoint1:NSMakePoint(5.67,5.63) controlPoint2:NSMakePoint(5.3,2.47)];
+        [blade curveToPoint:NSMakePoint(12.15,1.64) controlPoint1:NSMakePoint(8.82,.7) controlPoint2:NSMakePoint(11.04,.9)];
+        [blade curveToPoint:NSMakePoint(12.25,3.59) controlPoint1:NSMakePoint(12.9,2.14) controlPoint2:NSMakePoint(13,2.94)];
+        [blade curveToPoint:NSMakePoint(9.74,7.1) controlPoint1:NSMakePoint(10.67,5.07) controlPoint2:NSMakePoint(10.11,5.81)];
+        [blade closePath];
+        NSAffineTransform *rotate=[NSAffineTransform transform];
+        [rotate translateXBy:9 yBy:9];
+        [rotate rotateByDegrees:90];
+        [rotate translateXBy:-9 yBy:-9];
+        [[NSColor blackColor] setFill];
+        for (int i=0;i<4;i++) { [blade fill]; [blade transformUsingAffineTransform:rotate]; }
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(7.82,7.82,2.36,2.36)] fill];
+        return YES;
+    }];
+    icon.template=YES;
+    return icon;
+}
+
+@interface KazePanel : NSPanel
+@end
+@implementation KazePanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
+
+@interface KazeApp : NSObject <NSApplicationDelegate,NSWindowDelegate,WKScriptMessageHandler,WKNavigationDelegate> {
+    NSStatusItem *_item;
+    KazePanel *_panel;
+    WKWebView *_web;
+    NSUserDefaults *_prefs;
+    NSTimer *_timer;
+    NSTask *_launcher;
+    id _activity;
+    dispatch_queue_t _reader;
+    KzHardware _hardware;
+    KzSnapshot _snapshot;
+    BOOL _reading, _ready, _terminating, _asleep, _waitingForQuit;
+    Phase _phase;
+    KzError _issue, _stopReason;
+    KzListener _listener;
+    KzReply _incoming;
+    KzRequest _wanted;
+    size_t _received;
+    int _peer;
+    uint64_t _phaseTime, _lastPing, _lastReply, _nextScan, _hideTime, _clearIssue;
+    uint32_t _remaining;
+}
+@end
+
+@implementation KazeApp
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    (void)note;
+    _peer=-1;_listener.fd=-1;
+    _reader=dispatch_queue_create("io.github.lixon5110.KazeBar.sensor",DISPATCH_QUEUE_SERIAL);
+    _prefs=[NSUserDefaults standardUserDefaults];
+    [_prefs registerDefaults:@{PrefVisible:@YES,PrefRPM:@NO,PrefLink:@YES,PrefDuration:@900}];
+    if (!kz_duration_ok((uint32_t)[_prefs integerForKey:PrefDuration])) [_prefs setInteger:900 forKey:PrefDuration];
+    _snapshot.status=KZ_PREPARING;
+    _snapshot.hottest=-1;
+    NSNotificationCenter *center=NSWorkspace.sharedWorkspace.notificationCenter;
+    [center addObserver:self selector:@selector(willSleep:) name:NSWorkspaceWillSleepNotification object:nil];
+    [center addObserver:self selector:@selector(didWake:) name:NSWorkspaceDidWakeNotification object:nil];
+    [self configureEditMenu];
+    [self configureStatus];
+    [self showPanel:nil];
+    [self scan:YES];
+    [self setPolling:NO];
+}
+- (void)configureEditMenu {
+    NSMenu *bar=[[NSMenu alloc] initWithTitle:@""];
+    NSMenuItem *app=[bar addItemWithTitle:@"KazeBar" action:NULL keyEquivalent:@""];
+    NSMenu *appMenu=[[NSMenu alloc] initWithTitle:@"KazeBar"];
+    [appMenu addItemWithTitle:@"退出 KazeBar" action:@selector(terminate:) keyEquivalent:@"q"];
+    app.submenu=appMenu;
+    NSMenuItem *edit=[bar addItemWithTitle:@"编辑" action:NULL keyEquivalent:@""];
+    NSMenu *editMenu=[[NSMenu alloc] initWithTitle:@"编辑"];
+    [editMenu addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:@"复制" action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
+    edit.submenu=editMenu;
+    NSApp.mainMenu=bar;
+}
+
+- (void)setPolling:(BOOL)fast {
+    [_timer invalidate];
+    _timer=[NSTimer timerWithTimeInterval:fast?.12:1.0 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+    _timer.tolerance=fast?.025:.15;
+    [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+}
+
+- (void)configureStatus {
+    if (![_prefs boolForKey:PrefVisible]) {
+        if (_item) [NSStatusBar.systemStatusBar removeStatusItem:_item];
+        _item=nil;
+        return;
+    }
+    if (!_item) {
+        _item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        _item.button.image=menuIcon();
+        _item.button.imagePosition=NSImageLeft;
+        _item.button.target=self;
+        _item.button.action=@selector(statusClick:);
+        [_item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
+        [_item.button setAccessibilityLabel:@"KazeBar 风扇控制"];
+    }
+    [self refreshStatus];
+}
+
+- (void)refreshStatus {
+    if (!_item) return;
+    int top=-1;
+    NSMutableString *tip=[NSMutableString stringWithString:@"KazeBar"];
+    if (_phase==Active) [tip appendString:@" · 手动调速"];
+    for (int i=0;i<_snapshot.count;i++) {
+        int speed=_snapshot.fans[i].rpm;
+        if (speed>top) top=speed;
+        if (speed>=0) [tip appendFormat:@"\n风扇 %d   %d RPM",i+1,speed];
+    }
+    if (_snapshot.status==KZ_FANLESS) [tip appendString:@" · 没有内置风扇"];
+    if (_snapshot.status==KZ_OFFLINE) [tip appendString:@" · 暂时无法读取"];
+    _item.button.toolTip=tip;
+    NSString *title=[_prefs boolForKey:PrefRPM] && top>=0 ? [NSString stringWithFormat:@" %d",top] : @"";
+    if (![_item.button.title isEqualToString:title]) _item.button.title=title;
+}
+
+- (void)statusClick:(id)sender {
+    (void)sender;
+    NSEvent *e=NSApp.currentEvent;
+    if (e.type==NSEventTypeRightMouseUp || (e.modifierFlags & NSEventModifierFlagControl)) {
+        NSMenu *menu=[[NSMenu alloc] initWithTitle:@"KazeBar"];
+        [menu addItemWithTitle:@"打开面板" action:@selector(showPanel:) keyEquivalent:@""].target=self;
+        if (_phase!=Idle) [menu addItemWithTitle:@"恢复自动调速" action:@selector(reset:) keyEquivalent:@""].target=self;
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menu addItemWithTitle:_phase==Idle?@"退出 KazeBar":@"恢复自动并退出" action:@selector(terminate:) keyEquivalent:@"q"].target=NSApp;
+        [NSMenu popUpContextMenu:menu withEvent:e forView:_item.button];
+        return;
+    }
+    if (_panel.visible) [self hidePanel]; else [self showPanel:nil];
+}
+
+- (void)makePanel {
+    NSRect bounds=NSMakeRect(0,0,panelWidth,panelHeight);
+    _panel=[[KazePanel alloc] initWithContentRect:bounds styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    _panel.title=@"KazeBar";
+    _panel.releasedWhenClosed=NO;
+    _panel.delegate=self;
+    _panel.floatingPanel=YES;
+    _panel.hidesOnDeactivate=NO;
+    _panel.hasShadow=YES;
+    _panel.opaque=NO;
+    _panel.backgroundColor=NSColor.clearColor;
+    _panel.collectionBehavior=NSWindowCollectionBehaviorMoveToActiveSpace|NSWindowCollectionBehaviorFullScreenAuxiliary;
+    NSView *root=[[NSView alloc] initWithFrame:bounds];
+    root.wantsLayer=YES;
+    root.layer.cornerRadius=18;
+    root.layer.masksToBounds=YES;
+    _panel.contentView=root;
+    WKWebViewConfiguration *config=[[WKWebViewConfiguration alloc] init];
+    config.websiteDataStore=[WKWebsiteDataStore nonPersistentDataStore];
+    [config.userContentController addScriptMessageHandler:self name:@"kaze"];
+    _web=[[WKWebView alloc] initWithFrame:bounds configuration:config];
+    _web.navigationDelegate=self;
+    _web.allowsBackForwardNavigationGestures=NO;
+    [root addSubview:_web];
+    [self loadPanel];
+}
+- (void)loadPanel {
+    _ready=NO;
+    NSString *html=[[NSString alloc] initWithBytes:kz_panel length:sizeof(kz_panel) encoding:NSUTF8StringEncoding];
+    [_web loadHTMLString:html baseURL:nil];
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    if (webView==_web) [self loadPanel];
+}
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
+    decisionHandler:(void (^)(WKNavigationActionPolicy))handler {
+    (void)webView;
+    BOOL local=action.targetFrame.mainFrame && [action.request.URL.absoluteString isEqualToString:@"about:blank"];
+    handler(local?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
+}
+- (void)showPanel:(id)sender {
+    (void)sender;
+    if (!_panel) [self makePanel];
+    _hideTime=0;
+    NSWindow *window=_item.button.window;
+    if (window && window.screen && window.visible) {
+        NSRect area=window.screen.visibleFrame;
+        NSRect button=[window convertRectToScreen:[_item.button convertRect:_item.button.bounds toView:nil]];
+        CGFloat x=NSMidX(button)-panelWidth/2;
+        x=MAX(NSMinX(area)+5,MIN(x,NSMaxX(area)-panelWidth-5));
+        CGFloat y=MIN(NSMinY(button),NSMaxY(area))-panelHeight-5;
+        [_panel setFrameOrigin:NSMakePoint(round(x),round(MAX(NSMinY(area)+4,y)))];
+    } else [_panel center];
+    [NSApp activateIgnoringOtherApps:YES];
+    [_panel makeKeyAndOrderFront:nil];
+    [self scan:NO];[self render];
+}
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)flag {
+    (void)app;(void)flag;
+    [self showPanel:nil];return YES;
+}
+- (void)hidePanel {
+    [_panel orderOut:nil];
+    _hideTime=kz_millis();
+}
+- (void)windowDidResignKey:(NSNotification *)notification {
+    (void)notification;
+    if (_phase!=Authorizing && _panel.visible) [self hidePanel];
+}
+- (BOOL)windowShouldClose:(NSWindow *)window {
+    (void)window;[self hidePanel];return NO;
+}
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { (void)sender;return NO; }
+
+- (void)scan:(BOOL)reopen {
+    if (_asleep || _reading || _terminating) return;
+    _reading=YES;
+    _nextScan=kz_millis()+950;
+    dispatch_async(_reader,^{
+        @autoreleasepool {
+            if (reopen) kz_close(&self->_hardware);
+            KzSnapshot latest={.status=KZ_OFFLINE,.hottest=-1};
+            if (kz_connect(&self->_hardware)) {
+                KzBus bus=kz_bus(&self->_hardware);
+                if (kz_scan(&bus,&latest)==KZ_OFFLINE) kz_close(&self->_hardware);
+                if (kz_translated() && latest.count) latest.status=KZ_READ_ONLY;
+            }
+            dispatch_async(dispatch_get_main_queue(),^{
+                self->_reading=NO;
+                if (self->_asleep || self->_terminating) return;
+                self->_snapshot=latest;
+                [self refreshStatus];[self render];
+            });
+        }
+    });
+}
+
+- (void)render {
+    if (!_ready || !_panel.visible) return;
+    NSMutableArray *fans=[NSMutableArray array];
+    for (int i=0;i<_snapshot.count;i++) {
+        const KzFan *fan=&_snapshot.fans[i];
+        int goal=_phase==Active && _wanted.count==(uint32_t)_snapshot.count ? _wanted.rpm[i] : fan->target;
+        [fans addObject:@{@"rpm":@(fan->rpm),@"min":@(fan->minimum),@"max":@(fan->maximum),@"target":@(goal)}];
+    }
+    NSArray *phases=@[@"auto",@"authorizing",@"starting",@"active",@"ending"];
+    NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"dev";
+    NSDictionary *model=@{
+        @"fans":fans,@"phase":phases[_phase],@"remaining":@(_remaining),
+        @"temp":@(_snapshot.hottest),@"thermal":@(_snapshot.thermal),
+        @"eligible":statusName(_snapshot.status),@"issue":statusName(_issue),
+        @"visible":@([_prefs boolForKey:PrefVisible]),@"showRPM":@([_prefs boolForKey:PrefRPM]),
+        @"linked":@([_prefs boolForKey:PrefLink]),@"duration":@([_prefs integerForKey:PrefDuration]),
+        @"arch":KZ_ARCH,@"version":version
+    };
+    NSData *json=[NSJSONSerialization dataWithJSONObject:model options:0 error:NULL];
+    if (!json) return;
+    NSString *arg=[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+    [_web evaluateJavaScript:[NSString stringWithFormat:@"window.kazeRender(%@)",arg] completionHandler:nil];
+}
+
+static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
+    if (![obj isKindOfClass:[NSNumber class]]) return NO;
+    double v=[obj doubleValue];
+    return isfinite(v) && trunc(v)==v && v>=lo && v<=hi;
+}
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    (void)controller;
+    if (message.webView!=_web || !message.frameInfo.mainFrame || ![message.body isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *body=message.body;
+    NSString *type=body[@"type"];
+    if (![type isKindOfClass:NSString.class]) return;
+    if ([type isEqualToString:@"ready"]) { _ready=YES;[self render];return; }
+    if (!_panel.visible || _terminating) return;
+    if ([type isEqualToString:@"hide"]) [self hidePanel];
+    else if ([type isEqualToString:@"quit"]) [NSApp terminate:nil];
+    else if ([type isEqualToString:@"automatic"]) [self reset:nil];
+    else if ([type isEqualToString:@"retry"]) [self scan:YES];
+    else if ([type isEqualToString:@"preferences"]) {
+        if (!validInteger(body[@"visible"],0,1) || !validInteger(body[@"showRPM"],0,1) ||
+            !validInteger(body[@"linked"],0,1) || !validInteger(body[@"duration"],300,1800) ||
+            !kz_duration_ok([body[@"duration"] unsignedIntValue])) return;
+        [_prefs setBool:[body[@"visible"] boolValue] forKey:PrefVisible];
+        [_prefs setBool:[body[@"showRPM"] boolValue] forKey:PrefRPM];
+        [_prefs setBool:[body[@"linked"] boolValue] forKey:PrefLink];
+        [_prefs setInteger:[body[@"duration"] integerValue] forKey:PrefDuration];
+        [self configureStatus];[self render];
+    } else if ([type isEqualToString:@"apply"]) {
+        if (_asleep || (_phase!=Idle && _phase!=Active)) { [self render];return; }
+        if (_phase==Idle && (_snapshot.status!=KZ_OK || kz_translated())) { [self render];return; }
+        NSArray *rpm=body[@"rpm"];
+        if (![rpm isKindOfClass:NSArray.class] || rpm.count==0 || rpm.count>KZ_MAX_FANS ||
+            !validInteger(body[@"seconds"],300,1800) || !kz_duration_ok([body[@"seconds"] unsignedIntValue])) {
+            [self report:KZ_INVALID];return;
+        }
+        KzRequest req={.protocol=KZ_PROTOCOL,.action=KZ_APPLY,.count=(uint32_t)rpm.count,
+                       .seconds=[body[@"seconds"] unsignedIntValue]};
+        for (NSUInteger i=0;i<rpm.count;i++) {
+            if (!validInteger(rpm[i],1,KZ_MAX_RPM)) { [self report:KZ_INVALID];return; }
+            req.rpm[i]=[rpm[i] intValue];
+        }
+        if (kz_validate(&_snapshot,req.rpm,(int)req.count)!=KZ_OK) { [self report:KZ_INVALID];return; }
+        _wanted=req;
+        _issue=KZ_OK;
+        if (_phase==Active) [self submit]; else [self requestControl];
+    }
+}
+
+- (void)report:(KzError)issue {
+    _issue=issue;
+    _clearIssue=issue==KZ_RESTORE || issue==KZ_UNCONFIRMED ? 0 : kz_millis()+16000;
+    [self render];
+}
+- (void)phase:(Phase)value {
+    _phase=value;_phaseTime=kz_millis();
+    [self render];[self refreshStatus];
+}
+- (void)requestControl {
+    if (![NSFileManager.defaultManager isExecutableFileAtPath:@"/usr/bin/osascript"] || !kz_listen(&_listener)) {
+        [self report:KZ_UNAUTHORIZED];return;
+    }
+    // Fixed AppleScript. No command is taken from the panel. Every path or
+    // identifier is a separate argument, quoted by Standard Additions.
+    NSString *script=@"on run argv\n"
+        "set toolPath to quoted form of (item 1 of argv)\n"
+        "set channelPath to quoted form of (item 2 of argv)\n"
+        "set ownerID to quoted form of (item 3 of argv)\n"
+        "set clientID to quoted form of (item 4 of argv)\n"
+        "set cmd to toolPath & \" \" & channelPath & \" \" & ownerID & \" \" & clientID\n"
+        "with timeout of 86400 seconds\n"
+        "do shell script cmd with administrator privileges\n"
+        "end timeout\nend run";
+    NSString *helper=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/MacOS/KazeGuard"];
+    if (![NSFileManager.defaultManager isExecutableFileAtPath:helper]) {
+        kz_unlisten(&_listener);[self report:KZ_UNAUTHORIZED];return;
+    }
+    _launcher=[[NSTask alloc] init];
+    _launcher.executableURL=[NSURL fileURLWithPath:@"/usr/bin/osascript"];
+    _launcher.arguments=@[@"-e",script,helper,[NSString stringWithUTF8String:_listener.path],
+                          [NSString stringWithFormat:@"%u",getuid()],[NSString stringWithFormat:@"%d",getpid()]];
+    _launcher.standardOutput=NSFileHandle.fileHandleWithNullDevice;
+    _launcher.standardError=NSFileHandle.fileHandleWithNullDevice;
+    _launcher.standardInput=NSFileHandle.fileHandleWithNullDevice;
+    if (![_launcher launchAndReturnError:NULL]) {
+        kz_unlisten(&_listener);_launcher=nil;[self report:KZ_UNAUTHORIZED];return;
+    }
+    _activity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"监测风扇控制会话"];
+    _stopReason=KZ_OK;
+    [self phase:Authorizing];[self setPolling:YES];
+}
+- (void)submit {
+    _lastPing=_lastReply=kz_millis();
+    if (!kz_send(_peer,&_wanted,sizeof(_wanted))) { [self finish:KZ_UNCONFIRMED];return; }
+    [self phase:Starting];
+}
+- (void)reset:(id)sender {
+    (void)sender;
+    [self stop:KZ_OK];
+}
+- (void)stop:(KzError)reason {
+    if (_phase==Idle || _phase==Ending) return;
+    _stopReason=reason;
+    if (_phase==Authorizing) {
+        kz_unlisten(&_listener);
+        if (_launcher.running) [_launcher terminate];
+        [self finish:KZ_CANCELLED];
+        return;
+    }
+    KzRequest cmd={.protocol=KZ_PROTOCOL,.action=KZ_STOP};
+    if (!kz_send(_peer,&cmd,sizeof(cmd))) { [self finish:KZ_UNCONFIRMED];return; }
+    [self phase:Ending];
+}
+- (void)finish:(KzError)reason {
+    kz_unlisten(&_listener);
+    if (_peer>=0) close(_peer);
+    _peer=-1;_received=0;_launcher=nil;_remaining=0;
+    if (_activity) { [NSProcessInfo.processInfo endActivity:_activity];_activity=nil; }
+    if (reason==KZ_OK && _stopReason==KZ_SLEEP) reason=KZ_SLEEP;
+    _stopReason=KZ_OK;
+    [self setPolling:NO];
+    [self phase:Idle];[self report:reason];
+    if (reason==KZ_RESTORE || reason==KZ_UNCONFIRMED) {
+        NSAlert *alert=[NSAlert new];
+        alert.messageText=@"无法确认自动调速已恢复";
+        alert.informativeText=@"请停止高负载任务并检查风扇状态。如仍不确定，请重新启动 Mac。";
+        alert.alertStyle=NSAlertStyleCritical;
+        [alert addButtonWithTitle:@"知道了"];
+        [NSApp activateIgnoringOtherApps:YES];[alert runModal];
+    }
+    if (_waitingForQuit) {
+        _waitingForQuit=NO;
+        [NSApp replyToApplicationShouldTerminate:YES];
+    } else if (!_terminating) [self scan:YES];
+}
+
+- (void)tick:(NSTimer *)timer {
+    (void)timer;
+    uint64_t now=kz_millis();
+    if (_phase==Authorizing) {
+        _peer=kz_accept_guard(&_listener);
+        if (_peer>=0) {
+            kz_unlisten(&_listener);
+            [self submit];
+        } else if (!_launcher.running || now-_phaseTime>90000) {
+            if (_launcher.running) [_launcher terminate];
+            [self finish:KZ_UNAUTHORIZED];return;
+        }
+    }
+    if (_peer>=0) {
+        for (int i=0;i<32;i++) {
+            int n=kz_receive(_peer,&_incoming,sizeof(_incoming),&_received);
+            if (!n) break;
+            if (n<0 || _incoming.protocol!=KZ_PROTOCOL || _incoming.reason>=KZ_ERROR_COUNT) {
+                [self finish:KZ_UNCONFIRMED];return;
+            }
+            _lastReply=now;
+            if (_incoming.state==KZ_ENDED) { [self finish:(KzError)_incoming.reason];return; }
+            if (_incoming.state==KZ_ENDING && _phase!=Ending) [self phase:Ending];
+            if (_incoming.state==KZ_ACTIVE && _phase!=Ending) {
+                _remaining=_incoming.secondsLeft;
+                if (_phase!=Active) { [self phase:Active];[self scan:NO]; }
+                else [self render];
+            }
+        }
+        if (_phase!=Ending && now>=_lastPing && now-_lastPing>=950) {
+            KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING};
+            if (!kz_send(_peer,&ping,sizeof(ping))) { [self finish:KZ_UNCONFIRMED];return; }
+            _lastPing=now;
+        }
+        if ((_phase==Ending && now>=_phaseTime && now-_phaseTime>12000) ||
+            (_phase==Active && now>=_lastReply && now-_lastReply>8500) ||
+            (_phase==Starting && now>=_phaseTime && now-_phaseTime>30000)) {
+            [self finish:KZ_UNCONFIRMED];return;
+        }
+    }
+    if (_issue!=KZ_OK && _clearIssue && now>=_clearIssue) [self report:KZ_OK];
+    if (now>=_nextScan && (_panel.visible || _phase!=Idle || (_item && [_prefs boolForKey:PrefRPM]))) [self scan:NO];
+    // A hidden idle panel does not keep a web content process alive indefinitely.
+    if (_hideTime && now>=_hideTime && now-_hideTime>=30000 && !_panel.visible) {
+        [_web.configuration.userContentController removeScriptMessageHandlerForName:@"kaze"];
+        _panel.delegate=nil;
+        [_panel close]; _web=nil; _panel=nil;_ready=NO;_hideTime=0;
+    }
+}
+
+- (void)willSleep:(NSNotification *)note {
+    (void)note;
+    _asleep=YES;
+    [self stop:KZ_SLEEP];
+    dispatch_async(_reader,^{ kz_close(&self->_hardware); });
+}
+- (void)didWake:(NSNotification *)note {
+    (void)note;
+    _asleep=NO;_nextScan=0;
+    [self scan:YES];
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+    (void)app;
+    _terminating=YES;
+    if (_phase==Idle) return NSTerminateNow;
+    [self stop:KZ_OK];
+    if (_phase==Idle) return NSTerminateNow;
+    _waitingForQuit=YES;
+    return NSTerminateLater;
+}
+- (void)applicationWillTerminate:(NSNotification *)note {
+    (void)note;
+    [_timer invalidate];
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+    kz_unlisten(&_listener);
+    if (_peer>=0) close(_peer);
+}
+@end
+
+// Diagnostic mode is read-only and never asks for authentication.
+static int diagnose(void) {
+    KzHardware hw={0};
+    if (!kz_connect(&hw)) { puts("AppleSMC unavailable");return 2; }
+    KzBus bus=kz_bus(&hw);
+    KzSnapshot s;
+    kz_scan(&bus,&s);
+    printf("KazeBar %s | %s | fans %d | peak %d C | thermal %d\n",
+        [KZ_ARCH UTF8String],kz_translated()?"translated":kz_error_key(s.status),s.count,s.hottest,s.thermal);
+    for (int i=0;i<s.count;i++) printf("fan %d: %d RPM, %d..%d, mode %d\n",
+        i+1,s.fans[i].rpm,s.fans[i].minimum,s.fans[i].maximum,s.fans[i].mode);
+    kz_close(&hw);
+    return s.status==KZ_OFFLINE?2:0;
+}
+
+int main(int argc,const char *argv[]) {
+    @autoreleasepool {
+        signal(SIGPIPE,SIG_IGN);
+        if (argc==2 && !strcmp(argv[1],"--diagnose")) return diagnose();
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        __attribute__((objc_precise_lifetime)) KazeApp *app=[[KazeApp alloc] init];
+        NSApp.delegate=app;
+        [NSApp run];
+        return 0;
+    }
+}

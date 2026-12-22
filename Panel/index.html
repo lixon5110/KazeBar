@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-__HASH__'; base-uri 'none'; form-action 'none'; connect-src 'none';">
+<title>KazeBar</title>
+<style>__STYLE__</style>
+</head>
+<body>
+<svg id="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="M9.7 3.5 10.2 2h3.6l.5 1.5 1.9 1.1L18 4l2.4 2.6-.6 1.7 1 1.9 1.2.5v3l-1.4.6-.9 1.8.5 1.8-2.4 2.4-1.7-.6-1.9 1-.5 1.3h-3.4l-.6-1.4-1.9-1-1.7.6-2.5-2.5.6-1.8-1-1.8L2 13.5v-3l1.4-.5 1-1.9-.6-1.7L6.2 4l1.7.6Z"/><circle cx="12" cy="12" r="3.4"/></symbol>
+  <symbol id="thermo" viewBox="0 0 24 24"><path d="M9 13V5a3 3 0 0 1 6 0v8a5 5 0 1 1-6 0ZM12 9v8"/><circle cx="12" cy="17" r="1" fill="currentColor"/></symbol>
+  <symbol id="chain" viewBox="0 0 24 24"><path d="m10 14 4-4m-6 2-2 2a3.5 3.5 0 0 0 5 5l3-3a3.5 3.5 0 0 0 0-5M16 12l2-2a3.5 3.5 0 0 0-5-5l-3 3a3.5 3.5 0 0 0 0 5"/></symbol>
+  <symbol id="separate" viewBox="0 0 24 24"><path d="M6 13a3.6 3.6 0 0 0 5 5m7-7a3.6 3.6 0 0 0-5-5M4 4l16 16M9 3v2M3 9h2m10 10v2m4-6h2"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 2.5v9m5.5-5.4a8.6 8.6 0 1 1-11 0"/></symbol>
+  <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.2"/></symbol>
+  <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 1.8M12 17v.2"/></symbol>
+</svg>
+<header>
+  <div class="brand">__MARK__<span>KazeBar</span></div>
+  <button id="backBtn" class="text-btn" hidden><svg><use href="#back"/></svg>返回</button>
+  <strong id="pageTitle" hidden>设置</strong>
+  <div class="header-actions">
+    <button id="options" class="icon" aria-label="设置" title="设置 (⌘,)"><svg><use href="#gear"/></svg></button>
+    <button id="closeBtn" class="icon" aria-label="收起面板" title="收起面板 (Esc)"><svg><use href="#close"/></svg></button>
+  </div>
+</header>
+<main id="main">
+  <div id="monitor" hidden>
+    <div class="monitor-info">
+      <span id="mode" role="status"><i></i><span id="phase"></span></span>
+      <span id="temp" title="可读的处理器和图形芯片传感器中的最高温度"><svg><use href="#thermo"/></svg><span id="degrees"></span></span>
+    </div>
+    <div id="gauges"></div>
+    <div id="adjust">
+      <div class="controls-title">
+        <h1>目标转速 <span>RPM</span></h1>
+        <button id="link" class="text-btn" aria-pressed="true" hidden><svg><use id="linkIcon" href="#chain"/></svg><span id="linkText">联动</span></button>
+      </div>
+      <div id="rows"></div>
+    </div>
+  </div>
+  <div id="empty">
+    __MARK_EMPTY__
+    <h1 id="emptyTitle">正在读取风扇</h1>
+    <p id="emptyText">正在检测这台 Mac 的风扇配置。</p>
+    <button id="retry" class="secondary" hidden>重新检测</button>
+  </div>
+  <div id="notice" role="status" hidden><svg><use href="#alert"/></svg><span></span></div>
+  <div id="actions" hidden>
+    <button id="automatic" class="secondary">恢复自动</button>
+    <button id="apply" class="primary">应用转速</button>
+  </div>
+</main>
+<section id="settings" hidden>
+  <h2>菜单栏</h2>
+  <label class="setting">显示 KazeBar 图标<input type="checkbox" role="switch" id="visible" checked></label>
+  <label class="setting" id="rpmSetting">图标旁显示转速<input type="checkbox" role="switch" id="showRPM"></label>
+  <p class="help" id="reopen">隐藏图标后，从“应用程序”或聚焦搜索重新打开 KazeBar。</p>
+  <h2>手动调速</h2>
+  <div class="setting">自动恢复时间 <div class="durations" role="group" aria-label="自动恢复时间">
+    <button data-seconds="300">5 分</button><button data-seconds="900">15 分</button><button data-seconds="1800">30 分</button>
+  </div></div>
+  <p class="help">下次应用时生效。关闭面板后继续计时，退出或睡眠时恢复系统调速。</p>
+  <h2>权限与保护</h2>
+  <p class="help">查看转速无需授权。开始手动调速时，macOS 会请求管理员确认。不会保存密码，也不安装常驻服务。</p>
+  <p class="help">温度达到 85 °C、系统热压力过高或监测中断时，会自动尝试交还控制权。</p>
+</section>
+<footer>
+  <button id="duration" class="text-btn" title="设置自动恢复时间"><svg><use href="#timer"/></svg><span id="durationLabel">15 分钟后恢复</span><svg class="small"><use href="#down"/></svg></button>
+  <span id="build" hidden></span>
+  <button id="quit" aria-label="退出 KazeBar" title="退出 KazeBar (⌘Q)"><svg><use href="#power"/></svg><span>退出</span></button>
+</footer>
+<script>__SCRIPT__</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+arch="${1:-$(uname -m)}"
+case "$arch" in
+    arm64|x86_64) ;;
+    *) echo "Expected arm64 or x86_64" >&2; exit 2 ;;
+esac
+root="$PWD/.build/$arch"
+app="$root/KazeBar.app"
+bin="$app/Contents/MacOS"
+mkdir -p "$bin" "$app/Contents/Resources"
+python3 Tools/payload.py "$root/PanelPayload.h"
+cp Resources/Info.plist "$app/Contents/"
+cp Resources/KazeBar.icns "$app/Contents/Resources/"
+flags=(-arch "$arch" -mmacosx-version-min=13.0 -fobjc-arc -fblocks -std=gnu11 -O2
+       -Wall -Wextra -Werror -Wno-deprecated-declarations -Wl,-dead_strip -I Core -I Native -I "$root")
+common=(Native/Hardware.m Native/Channel.c Core/Fan.c Core/Session.c Core/SMC.c
+        -framework IOKit -framework Foundation)
+gui=(Native/App.m -framework Cocoa -framework QuartzCore -framework WebKit)
+xcrun clang "${flags[@]}" -DKAZE_GUARD Native/Guard.m "${common[@]}" -o "$bin/KazeGuard"
+xcrun clang "${flags[@]}" "${gui[@]}" "${common[@]}" -o "$bin/KazeBar"
+chmod 755 "$bin/KazeBar" "$bin/KazeGuard"
+codesign --force --sign - --timestamp=none --identifier io.github.lixon5110.KazeBar.guard "$bin/KazeGuard"
+codesign --force --sign - --timestamp=none "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
+plutil -lint "$app/Contents/Info.plist"
+for exe in "$bin/KazeBar" "$bin/KazeGuard"; do
+    test "$(lipo -archs "$exe")" = "$arch"
+    file "$exe"
+done
+if [[ "${KAZE_TEST_GUI:-0}" == 1 ]]; then
+    test "$arch" = "$(uname -m)"
+    mkdir -p "$root/screens"
+    xcrun clang "${flags[@]}" -DKAZE_SMOKE "${gui[@]}" "${common[@]}" -o "$root/TestPanel"
+    codesign --force --sign - --timestamp=none "$root/TestPanel"
+    KAZE_SCREEN_DIR="$root/screens" "$root/TestPanel"
+fi
+printf 'Built %s\n' "$app"
