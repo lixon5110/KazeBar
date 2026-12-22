@@ -14,12 +14,12 @@ def fixture(n=2, **params):
     fans=[dict(rpm=2310 + 140*i,min=1200+50*i,max=6100+350*i,target=3100+200*i) for i in range(n)]
     base=dict(fans=fans,phase='auto',eligible='ok' if n else 'fanless',issue='ok',
               temp=48,thermal=0,remaining=828,visible=True,showRPM=False,
-              duration=900,linked=True,arch='arm64',version='0.2.0',
+              duration=900,linked=True,arch='arm64',version='0.3.0',
               rules=[],curve=True,smart=False,matched='')
     return dict(base, **params)
 
 def test(browser, name):
-    page=browser.new_page(viewport={'width':360,'height':526}, locale='zh-CN',reduced_motion='reduce')
+    page=browser.new_page(viewport={'width':360,'height':564}, locale='zh-CN',reduced_motion='reduce')
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.on('request',lambda r:errors.append(r.url) if r.url.startswith(('http:','https:')) else None)
@@ -40,7 +40,7 @@ def test(browser, name):
             const p=document.getElementById('quit').getBoundingClientRect();
             return [m.scrollWidth-m.clientWidth,m.scrollHeight-m.clientHeight,p.right,p.bottom];
         }''')
-        assert dims[0]<=1 and dims[1]<=1 and dims[2]<=360 and dims[3]<=526,(label,dims)
+        assert dims[0]<=1 and dims[1]<=1 and dims[2]<=360 and dims[3]<=564,(label,dims)
     def get(sel):return page.locator(sel)
     def press(selector,key):get(selector).press(key)
     cases=0
@@ -76,14 +76,14 @@ def test(browser, name):
         get('#backBtn').click()
     show(1)
     assert get('#link').is_hidden()
-    press('.range input','Home');assert get('.number').input_value()=='1200'
-    press('.range input','End');assert get('.number').input_value()=='6100'
-    press('.range input','ArrowLeft');assert get('.number').input_value()=='6050'
-    press('.range input','Shift+ArrowLeft');assert get('.number').input_value()=='6040'
+    press('#rows .range input','Home');assert get('.number').input_value()=='1200'
+    press('#rows .range input','End');assert get('.number').input_value()=='6100'
+    press('#rows .range input','ArrowLeft');assert get('.number').input_value()=='6050'
+    press('#rows .range input','Shift+ArrowLeft');assert get('.number').input_value()=='6040'
     get('.number').fill('2780'); show(1)
     assert get('.number').input_value()=='2780'
     press('.number','Enter')
-    assert get('.range input').input_value()=='2780'
+    assert get('#rows .range input').input_value()=='2780'
     for bad in ['0','abc','6101','','-32','1e3']:
         get('.number').fill(bad)
         assert get('#apply').is_disabled(),bad
@@ -96,8 +96,8 @@ def test(browser, name):
     show(1,phase='authorizing')
     get('#automatic').click();assert last()=={'type':'automatic'}
     show(2)
-    first=get('.range input').first
-    second=get('.range input').last
+    first=get('#rows .range input').first
+    second=get('#rows .range input').last
     first.press('End')
     assert [first.input_value(),second.input_value()]==['6100','6450']
     first.press('Home')
@@ -133,7 +133,7 @@ def test(browser, name):
     for fan in stable:fan['rpm']=fan['target']-60
     show(2,phase='active',eligible='inUse',fans=stable)
     assert '已达目标' in get('#phase').inner_text()
-    get('.range input').first.press('ArrowRight')
+    get('#rows .range input').first.press('ArrowRight')
     assert '待应用' in get('#phase').inner_text()
     get('#automatic').click();assert last()=={'type':'automatic'}
     show(2,phase='ending')

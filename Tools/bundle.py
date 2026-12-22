@@ -9,6 +9,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 def bundle():
     template = (ROOT / "Panel/index.html").read_text()
     js = (ROOT / "Panel/app.js").read_text()
+    for module in ('controls','curve','history'):
+        js = js.replace('// @'+module, (ROOT / ('Panel/'+module+'.js')).read_text())
     css = (ROOT / "Panel/style.css").read_text()
     mark = (ROOT / "Resources/Mark.svg").read_text().replace('#127769', 'currentColor')
     digest = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()

@@ -2,8 +2,8 @@ CC ?= cc
 CFLAGS ?= -O2
 WARN = -Wall -Wextra -Werror -pedantic
 BUILD = .build
-.PHONY: test core session smc delayed ui mac
-test: core session smc delayed
+.PHONY: test core session smc delayed policy ui mac
+test: core session smc delayed policy
 core:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Tests/FanTests.c -o $(BUILD)/core
@@ -24,3 +24,8 @@ delayed:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Tests/DelayedTests.c -o $(BUILD)/delayed
 	$(BUILD)/delayed
+
+policy:
+	@mkdir -p $(BUILD)
+	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Policy.c Tests/PolicyTests.c -o $(BUILD)/policy
+	$(BUILD)/policy

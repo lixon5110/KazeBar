@@ -18,6 +18,8 @@
   <symbol id="power" viewBox="0 0 24 24"><path d="M12 2.5v9m5.5-5.4a8.6 8.6 0 1 1-11 0"/></symbol>
   <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
   <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="historyIcon" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 5v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
   <symbol id="curveIcon" viewBox="0 0 24 24"><path d="M3 4v15h18M7 15l4-5 3 2 5-7"/></symbol>
   <symbol id="back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
   <symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v.2"/></symbol>
@@ -28,6 +30,7 @@
   <button id="backBtn" class="text-btn" hidden><svg><use href="#back"/></svg>返回</button>
   <strong id="pageTitle" hidden>设置</strong>
   <div class="header-actions">
+    <button id="historyBtn" class="icon" aria-label="历史记录" title="历史记录"><svg><use href="#historyIcon"/></svg></button>
     <button id="rulesBtn" class="icon" aria-label="智能调速" title="智能调速"><svg><use href="#curveIcon"/></svg></button>
     <button id="options" class="icon" aria-label="设置" title="设置 (⌘,)"><svg><use href="#gear"/></svg></button>
     <button id="closeBtn" class="icon" aria-label="收起面板" title="收起面板 (Esc)"><svg><use href="#close"/></svg></button>
@@ -39,7 +42,17 @@
       <span id="mode" role="status"><i></i><span id="phase"></span></span>
       <span id="temp" title="可读的处理器和图形芯片传感器中的最高温度"><svg><use href="#thermo"/></svg><span id="degrees"></span></span>
     </div>
+    <div id="presets" class="durations" role="group" aria-label="调速模式">
+      <button data-preset="system" title="将控制权交还 macOS">自动</button>
+      <button data-preset="balanced" title="按温度曲线调节">均衡</button>
+      <button data-preset="performance" title="比均衡模式提前 7 °C 提速">性能</button>
+      <button data-preset="maximum" title="限时全速散热">极速</button>
+    </div>
     <div id="gauges"></div>
+    <div id="autoDetail" hidden>
+      <div class="controls-title"><strong id="detailHeading"></strong><span id="detailTarget"></span></div>
+      <p class="help" id="detailText"></p>
+    </div>
     <div id="adjust">
       <div class="controls-title">
         <h1>目标转速 <span>RPM</span></h1>
@@ -61,35 +74,103 @@
   </div>
 </main>
 <section id="settings" hidden>
-  <h2>菜单栏</h2>
-  <label class="setting">显示 KazeBar 图标<input type="checkbox" role="switch" id="visible" checked></label>
-  <label class="setting" id="rpmSetting">图标旁显示转速<input type="checkbox" role="switch" id="showRPM"></label>
-  <p class="help" id="reopen">隐藏图标后，从“应用程序”或聚焦搜索重新打开 KazeBar。</p>
-  <h2>手动调速</h2>
-  <div class="setting">自动恢复时间 <div class="durations" role="group" aria-label="自动恢复时间">
-    <button data-seconds="300">5 分</button><button data-seconds="900">15 分</button><button data-seconds="1800">30 分</button>
-  </div></div>
-  <p class="help">下次应用时生效。关闭面板后继续计时，退出或睡眠时恢复系统调速。</p>
-  <h2>权限与保护</h2>
-  <p class="help">查看转速无需授权。开始手动调速时，macOS 会请求管理员确认。不会保存密码，也不安装常驻服务。</p>
-  <p class="help">温度达到 85 °C、系统热压力过高或监测中断时，会自动尝试交还控制权。</p>
+  <div class="scroll">
+    <label class="setting">登录时启动<input type="checkbox" role="switch" id="login"></label>
+    <button class="text-btn" id="loginApproval" hidden>前往系统设置批准登录项</button>
+    <p class="help" id="loginHint" hidden></p>
+    <label class="setting">在菜单栏显示<input type="checkbox" role="switch" id="visible" checked></label>
+    <div class="setting" id="rpmSetting">
+      <span>显示内容</span>
+      <div class="choices">
+        <label><input type="checkbox" id="showIcon" checked>图标</label>
+        <label><input type="checkbox" id="showTemp">温度</label>
+        <label><input type="checkbox" id="showRPM">转速</label>
+      </div>
+    </div>
+    <p class="help" id="reopen"></p>
+    <h2>定时恢复</h2>
+    <div class="setting">手动与智能调速<div class="durations" role="group" aria-label="自动恢复时间">
+      <button data-seconds="300">5 分</button><button data-seconds="900">15 分</button><button data-seconds="1800">30 分</button>
+    </div></div>
+    <div class="setting">极速散热<div class="durations" role="group" aria-label="极速散热时间">
+      <button data-turbo="60">1 分</button><button data-turbo="180">3 分</button><button data-turbo="300">5 分</button>
+    </div></div>
+    <p class="help">下次启动调速时生效。收起面板后继续计时。</p>
+    <h2>保护与诊断</h2>
+    <button id="testBtn" class="setting nav-row">风扇自检<svg><use href="#next"/></svg></button>
+    <p class="help">查看数据无需授权。调速和自检需要管理员确认。温度达到 85 °C、热压力过高、监测中断、睡眠或退出时，助手会尝试交还系统控制。</p>
+  </div>
 </section>
 <section id="rulesPage" hidden>
-  <div id="rulesContent">
-    <label class="setting">温度曲线<input type="checkbox" role="switch" id="curveEnabled"></label>
-    <p class="help">55 °C 开始提速，78 °C 达到最高转速。降温时逐步减速，降到 51 °C 后交还系统。</p>
-    <div class="setting rules-heading">
-      <span>打开应用时全速</span>
-      <button id="addRule" class="text-btn">＋ 添加应用</button>
+  <div id="rulesContent" class="scroll">
+    <div class="setting">
+      <label for="curveEnabled">基础温度曲线</label>
+      <div class="inline"><button id="curveBtn" class="text-btn">编辑曲线<svg><use href="#next"/></svg></button><input type="checkbox" role="switch" id="curveEnabled"></div>
     </div>
-    <p id="noRules" class="help">还没有添加应用。</p>
-    <ul id="ruleList" aria-label="触发全速的应用"></ul>
-    <p class="help">规则在应用运行期间生效，多个应用中任意一个运行就会触发。</p>
+    <p id="curveSummary" class="help"></p>
+    <label class="setting">智能预冷<input type="checkbox" role="switch" id="predict"></label>
+    <p id="loadInfo" class="help"></p>
+    <label class="setting">电源联动<input type="checkbox" role="switch" id="powerAware"></label>
+    <p id="powerInfo" class="help"></p>
+    <div class="setting rules-heading">
+      <span>应用规则</span><button id="addRule" class="text-btn">＋ 添加应用</button>
+    </div>
+    <p id="noRules" class="help">为游戏、剪辑或办公软件分别选择散热模式。</p>
+    <ul id="ruleList" aria-label="应用与散热模式"></ul>
+    <label class="setting">退出应用后延时散热
+      <select id="cooldown" aria-label="延时散热时长">
+        <option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option>
+      </select>
+    </label>
+    <p class="help" id="rulePriority">应用规则优先。匹配多项时，采用散热更强的模式。</p>
   </div>
   <div id="ruleActions">
     <p id="ruleStatus" class="help" role="status"></p>
     <button class="primary" id="arm">启用智能调速</button>
   </div>
+</section>
+<section id="curvePage" hidden>
+  <div class="setting"><strong>温度与风速</strong><button id="resetCurve" class="text-btn">重置</button></div>
+  <svg id="curvePlot" viewBox="0 0 320 164" aria-label="拖动节点，左右调整温度，上下调整转速比例"></svg>
+  <div id="nodeChoices" role="group" aria-label="选取曲线节点"></div>
+  <div id="pointControls">
+    <label class="range line" for="pointTemp">温度<input type="range" id="pointTemp"><output id="tempValue"></output></label>
+    <label class="range line" for="pointPct">风速<input type="range" id="pointPct"><output id="pctValue"></output></label>
+  </div>
+  <p class="help" id="curveRPM"></p>
+  <p class="help" id="curveHint">拖动节点或使用方向键。百分比按每只风扇的可调范围计算，最后一个节点固定全速。</p>
+  <button class="primary bottom" id="saveCurve">保存曲线</button>
+</section>
+<section id="historyPage" hidden>
+  <div class="durations periods" role="group" aria-label="历史时段">
+    <button data-period="5">5 分钟</button><button data-period="30">30 分钟</button><button data-period="60">1 小时</button>
+  </div>
+  <div id="plots" tabindex="0" aria-label="历史图表，用左右键查看不同时间">
+    <div class="plot-head"><strong>芯片温度</strong><span id="historyTemp"></span></div>
+    <svg id="tempPlot" viewBox="0 0 320 117" role="img" aria-label="温度历史"></svg>
+    <div class="plot-head"><strong>风扇转速</strong><span id="historyRPM"></span></div>
+    <svg id="rpmPlot" viewBox="0 0 320 117" role="img" aria-label="转速历史"></svg>
+    <div id="historyTimes"><span></span><span></span><span></span></div>
+  </div>
+  <div class="help" id="historyStatus" role="status"></div>
+  <p class="help">约每 5 秒采样一次，保留 1 小时，退出即清空。</p>
+</section>
+<section id="testPage" hidden>
+  <div class="scroll">
+    <h1>转速响应与恢复</h1>
+    <p class="help">请先暂停高负载任务。自检会短暂提速，对比每只风扇的目标和实测转速，然后恢复系统调速。</p>
+    <div class="test-panel">
+      <div class="plot-head"><strong id="testTitle">准备自检</strong><span id="testTime"></span></div>
+      <table id="testTable" aria-label="每只风扇的自检数据，单位 RPM">
+        <thead><tr><th>风扇</th><th>初始</th><th>目标</th><th>实测</th><th>偏差</th></tr></thead>
+        <tbody id="testRows"></tbody>
+      </table>
+      <div id="testStatus" role="status"></div>
+    </div>
+    <p class="help" id="testHint"></p>
+    <p class="help">两次连续采样均提速至少 250 RPM，且偏差不超过 120 RPM 或目标的 5%（取较大值），才标记通过。</p>
+  </div>
+  <button class="primary bottom" id="startTest">开始自检</button>
 </section>
 <footer>
   <button id="duration" class="text-btn" title="设置自动恢复时间"><svg><use href="#timer"/></svg><span id="durationLabel">15 分钟后恢复</span><svg class="small"><use href="#down"/></svg></button>

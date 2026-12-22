@@ -30,7 +30,7 @@ int main(int argc,const char *argv[]) {
         if (fd<0) return 65;
         KzHardware hw={0};
         if (!kz_connect(&hw)) {
-            KzReply end={KZ_PROTOCOL,KZ_ENDED,KZ_OFFLINE,0};
+            KzReply end={.protocol=KZ_PROTOCOL,.state=KZ_ENDED,.reason=KZ_OFFLINE};
             kz_send(fd,&end,sizeof(end));
             close(fd);return 66;
         }

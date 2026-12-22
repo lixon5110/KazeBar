@@ -16,7 +16,7 @@ flags=(-arch "$arch" -mmacosx-version-min=13.0 -fobjc-arc -fblocks -std=gnu11 -O
        -Wall -Wextra -Werror -Wno-deprecated-declarations -Wl,-dead_strip -I Core -I Native -I "$root")
 common=(Native/Hardware.m Native/Channel.c Core/Fan.c Core/Session.c Core/Policy.c Core/SMC.c
         -framework IOKit -framework Foundation)
-gui=(Native/App.m -framework Cocoa -framework QuartzCore -framework WebKit -framework UniformTypeIdentifiers)
+gui=(Native/App.m Native/Metrics.m Native/Preferences.m -framework ServiceManagement -framework Cocoa -framework QuartzCore -framework WebKit -framework UniformTypeIdentifiers)
 xcrun clang "${flags[@]}" -DKAZE_GUARD Native/Guard.m "${common[@]}" -o "$bin/KazeGuard"
 chmod 755 "$bin/KazeGuard"
 codesign --force --sign - --timestamp=none --identifier io.github.lixon5110.KazeBar.guard "$bin/KazeGuard"
@@ -39,7 +39,7 @@ if [[ "${KAZE_TEST_GUI:-0}" == 1 ]]; then
     python3 Tools/payload.py "$root/tests/PanelPayload.h" "$root/Test Helper's Guard"
     xcrun clang -I "$root/tests" "${flags[@]}" -DKAZE_SMOKE "${gui[@]}" "${common[@]}" -o "$root/TestPanel"
     codesign --force --sign - --timestamp=none "$root/TestPanel"
-    KAZE_SCREEN_DIR="$root/screens" python3 -c 'import subprocess,sys;subprocess.run([sys.argv[1]],timeout=60,check=True)' "$root/TestPanel"
+    KAZE_SCREEN_DIR="$root/screens" python3 -c 'import subprocess,sys;subprocess.run([sys.argv[1]],timeout=85,check=True)' "$root/TestPanel"
     osacompile -o "$root/checked.scpt" "$root/auth.applescript"
     "$bin/KazeBar" --diagnose || test "$?" -eq 2
 fi

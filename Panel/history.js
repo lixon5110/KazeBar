@@ -1,0 +1,104 @@
+  let historyData=[],historyIndex=null,period=5,series=[];
+  const plotX=ms=>41+272*(1-(series.at(-1)[0]-ms)/(period*60000));
+  function timeLabel(timestamp,full=false) {
+    const d=new Date(timestamp);
+    return [d.getHours(),d.getMinutes(),...(full?[d.getSeconds()]:[])].map(v=>String(v).padStart(2,'0')).join(':');
+  }
+  const validMetric=(value,key)=>Number.isFinite(value) && value>=(key===1?1:0);
+  function graph(svg,keys,bottom,top) {
+    svg.replaceChildren();
+    const y=v=>108-99*(v-bottom)/(top-bottom);
+    for (let i=0;i<=2;i++) {
+      const value=bottom+(top-bottom)*i/2;
+      shape(svg,'path',{class:'grid',d:'M41 '+y(value)+'H313'});
+      chartText(svg,34,y(value)+4,Math.round(value));
+    }
+    let found=false;
+    keys.forEach((key,j)=>{
+      let path='',last=null;
+      const color=j%2?'second-line':'';
+      for (const point of series) {
+        if (!validMetric(point[key],key)) {last=null;continue;}
+        found=true;
+        const start=!last || point[0]-last>12000;
+        const x=plotX(point[0]),v=y(point[key]);
+        path+=(start?'M':'L')+x.toFixed(1)+' '+v.toFixed(1);
+        if (start) shape(svg,'circle',{cx:x,cy:v,r:1.7,class:'sample '+color});
+        last=point[0];
+      }
+      if (path) shape(svg,'path',{class:'profile-line '+color,d:path});
+    });
+    if (!found) chartText(svg,177,61,'暂无读数','middle');
+    const cursor=shape(svg,'g',{class:'cursor'});
+    shape(cursor,'path',{d:'M0 7V110'});
+    keys.forEach((key,j)=>shape(cursor,'circle',{r:3.3,class:'sample '+(j%2?'second-line':'')}));
+    svg.mark=point=>{
+      cursor.style.display=point?'':'none';
+      if (!point) return;
+      cursor.setAttribute('transform','translate('+plotX(point[0])+',0)');
+      keys.forEach((key,j)=>{
+        const marker=cursor.children[j+1];
+        marker.style.display=validMetric(point[key],key)?'':'none';
+        if (validMetric(point[key],key)) marker.setAttribute('cy',y(point[key]));
+      });
+    };
+  }
+  function plotHistory(){
+    const end=historyData.at(-1)?.[0] || Date.now();
+    series=historyData.filter(p=>p[0]>=end-period*60000 && p[0]<=end);
+    document.querySelectorAll('[data-period]').forEach(btn=>btn.setAttribute('aria-pressed',String(+btn.dataset.period===period)));
+    const times=byId('historyTimes').children;
+    for (let i=0;i<3;i++) times[i].textContent=timeLabel(end-(2-i)*period*30000);
+    let min=100,max=0,peak=0,count=0;
+    for (const p of series) {
+      if (p[1]>0) {min=Math.min(min,p[1]);max=Math.max(max,p[1]);}
+      count=Math.max(count,p.length-2);
+      for (const value of p.slice(2)) if(value>peak) peak=value;
+    }
+    const floor=max?Math.max(0,Math.floor((min-3)/10)*10):30;
+    const ceiling=Math.max(floor+20,Math.ceil((max+3)/10)*10);
+    graph(byId('tempPlot'),[1],floor,ceiling);
+    const keys=Array.from({length:count},(_,i)=>i+2);
+    graph(byId('rpmPlot'),keys,0,Math.max(1000,Math.ceil(peak/1000)*1000));
+    if (historyIndex!==null) historyIndex=clamp(historyIndex,0,series.length-1);
+    showSample();
+  }
+  function showSample(){
+    const row=series[historyIndex ?? series.length-1];
+    const t=row?.[1];
+    byId('historyTemp').textContent=t>0?t+' °C':'—';
+    const value=byId('historyRPM');
+    value.replaceChildren();
+    if (row?.length>2) {
+      row.slice(2).forEach((rpm,i)=>{
+        const name=el(value,'span',i%2?'rpm-other':'rpm-primary',rpm>=0?rpm:'—');
+        name.title='风扇 '+(i+1);
+      });
+      el(value,'span','','RPM');
+    } else value.textContent='—';
+    for (const id of ['tempPlot','rpmPlot']) byId(id).mark(row);
+    byId('historyStatus').textContent=!row?'等待采样…':series.length===1?'已记录第一笔数据，正在等待下一次采样。':
+      timeLabel(row[0],true)+(historyIndex===null?'　移动指针查看各时刻读数':'　使用左右键查看相邻读数');
+  }
+  function hoverHistory(e) {
+    if (series.length<2) return;
+    const svg=byId('tempPlot'),matrix=svg.getScreenCTM();
+    if (!matrix) return;
+    const x=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse()).x;
+    let nearest=0;
+    for(let i=1;i<series.length;i++) {
+      if(Math.abs(x-plotX(series[i][0]))<Math.abs(x-plotX(series[nearest][0]))) nearest=i;
+    }
+    historyIndex=nearest;showSample();
+  }
+  byId('plots').addEventListener('pointermove',hoverHistory);
+  byId('plots').addEventListener('pointerleave',()=>{historyIndex=null;showSample();});
+  byId('plots').addEventListener('keydown',e=>{
+    if(!series.length || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    historyIndex=clamp((historyIndex ?? series.length-1)+(e.key==='ArrowLeft'?-1:1),0,series.length-1);
+    showSample();
+  });
+  document.querySelectorAll('[data-period]').forEach(btn=>btn.addEventListener('click',()=>{
+    period=Number(btn.dataset.period);historyIndex=null;plotHistory();
+  }));

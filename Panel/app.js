@@ -12,7 +12,8 @@
     readOnly: '控制器没有提供完整的调速信息。当前仅显示可读取的转速。',
     inUse: '已有其他程序在控制风扇。请先在该程序中恢复自动调速。',
     invalid: '目标转速超出当前范围，请检查设置后再试。',
-    hot: '温度或系统热压力过高，已暂停手动调速。',
+    hot: '温度或系统热压力过高，已暂停调速。',
+    headroom: '可用转速余量不足 500 RPM，请等风扇降速后再试。',
     write: '控制器拒绝写入。请确认机型支持调速。',
     verify: '控制器回读与目标不符，已停止手动调速。',
     restore: '无法确认已恢复自动调速。请停止高负载任务，重新启动 Mac。',
@@ -34,7 +35,8 @@
   let awaiting=false;
   const locked = () => awaiting || ['authorizing','starting','ending'].includes(snap?.phase);
   const active = () => snap?.phase === 'active';
-  const canControl = () => !snap?.smart && !!snap?.fans.length && snap.fans.every(safeFan) &&
+  const managed = () => !!(snap?.smart || snap?.testing);
+  const canControl = () => !managed() && !!snap?.fans.length && snap.fans.every(safeFan) &&
     !['restore','unconfirmed'].includes(snap.issue) && (active() || snap.eligible === 'ok');
   const svgNS = 'http://www.w3.org/2000/svg';
   function shape(parent, tag, attrs) {
@@ -132,7 +134,7 @@
   }
   function refreshButtons() {
     const invalid=rows.some(r=>r.num.getAttribute('aria-invalid')==='true');
-    if (active() && !snap.smart) {
+    if (active() && !managed()) {
       const dirty=snap.fans.some((f,i)=>f.target!==targets[i]);
       const synced=snap.fans.length>0 && snap.fans.every(f=>
         f.rpm>0 && f.target>0 && Math.abs(f.target-f.rpm)<=Math.max(120,.05*f.target));
@@ -150,11 +152,11 @@
     byId('linkIcon').setAttribute('href',prefs.linked?'#chain':'#separate');
     byId('linkText').textContent=prefs.linked?'已联动':'独立调节';
     byId('link').title=prefs.linked?'按各自范围的相同比例调节，点击取消联动':'点击联动所有风扇';
-    const running=active() || snap.smart;
+    const running=active() || managed();
     byId('quit').title=running?'恢复自动并退出 (⌘Q)':'退出 KazeBar (⌘Q)';
     byId('quit').querySelector('span').textContent=running?'恢复并退出':'退出';
     byId('durationLabel').textContent=running && snap.remaining
-      ? fmtTime(snap.remaining)+(snap.smart?' 后停用':' 后恢复')
+      ? fmtTime(snap.remaining)+(snap.smart && snap.preset!=='maximum'?' 后停用':' 后恢复')
       : (prefs.duration/60)+' 分钟后恢复';
   }
   function renderFans() {
@@ -165,10 +167,10 @@
       const t=f.max>0 ? clamp(f.rpm/f.max,0,1) : 0;
       r.live.style.strokeDasharray=(100*t)+' 100';
       r.live.style.visibility=t>0?'visible':'hidden';
-      const goal=snap.smart?f.target:targets[i];
+      const goal=managed()?f.target:targets[i];
       const p=point(clamp(goal/Math.max(1,f.max),0,1));
       r.pointer.setAttribute('cx',p[0]);r.pointer.setAttribute('cy',p[1]);
-      const showTarget=safeFan(f) && goal>=f.min && (snap.smart?active():!byId('adjust').hidden);
+      const showTarget=safeFan(f) && goal>=f.min && (managed()?active():!byId('adjust').hidden);
       r.pointer.style.display=showTarget?'':'none';
       r.gauge.title='实测 '+r.rpm.textContent+' RPM'+(showTarget?' · 圆点为目标 '+goal+' RPM':'');
       if (!safeFan(f)) return;
@@ -179,67 +181,17 @@
       r.bar.disabled=r.num.disabled=locked() || !canControl();
     });
   }
-  function renderPrefs(){
-    byId('visible').checked=prefs.visible;
-    byId('showRPM').checked=prefs.showRPM;
-    byId('showRPM').disabled=!prefs.visible;
-    byId('rpmSetting').classList.toggle('disabled',!prefs.visible);
-    byId('reopen').textContent=prefs.visible?'隐藏图标后，从“应用程序”或聚焦搜索重新打开 KazeBar。':'图标已隐藏。收起后，在聚焦搜索中输入 KazeBar 即可重新打开。';
-    document.querySelectorAll('[data-seconds]').forEach(btn=>{
-      btn.setAttribute('aria-pressed',String(Number(btn.dataset.seconds)===prefs.duration));
-    });
-  }
-  function savePrefs() {
-    renderPrefs(); refreshButtons(); send('preferences',prefs);
-  }
-  function showPage(next) {
-    page=next;
-    const main=page==='main';
-    for (const id of ['main','settings','rulesPage']) byId(id).hidden=id!==page;
-    byId('backBtn').hidden=byId('pageTitle').hidden=main;
-    byId('options').hidden=byId('rulesBtn').hidden=document.querySelector('.brand').hidden=!main;
-    byId('pageTitle').textContent=page==='rulesPage'?'智能调速':'设置';
-    byId('duration').hidden=(!main && !snap?.smart) || !snap?.fans.length;
-    byId('build').hidden=!byId('duration').hidden;
-    if (!main) byId(page).scrollTop=0;
-  }
-  function renderRules(msg) {
-    const rules=snap.rules || [];
-    const editable=snap.phase==='auto' && !locked();
-    byId('rulesBtn').dataset.enabled=String(!!snap.smart);
-    byId('curveEnabled').checked=!!snap.curve;
-    byId('curveEnabled').disabled=!editable;
-    byId('addRule').disabled=!editable || rules.length>=12;
-    byId('noRules').hidden=!!rules.length;
-    const key=JSON.stringify(rules);
-    if (key!==rulesKey) {
-      rulesKey=key;
-      const list=byId('ruleList');
-      list.replaceChildren();
-      for (const rule of rules) {
-        const row=el(list,'li');
-        el(row,'span','',rule.name).title=rule.name;
-        const remove=el(row,'button','text-btn','移除');
-        remove.setAttribute('aria-label','移除 '+rule.name);
-        remove.addEventListener('click',()=>send('removeRule',{id:rule.id}));
-      }
-    }
-    for (const button of byId('ruleList').querySelectorAll('button')) button.disabled=!editable;
-    const canStart=editable && canControl() && snap.temp>0 && (snap.curve || rules.length);
-    const arm=byId('arm');
-    arm.disabled=snap.smart?snap.phase==='ending':!canStart;
-    arm.textContent=snap.smart?'停用智能调速':'启用智能调速';
-    const empty=snap.temp<=0?'需要可读取的温度传感器。':'在 macOS 授权后生效，本次启用 '+(prefs.duration/60)+' 分钟。';
-    const status=snap.matched?snap.matched+' 正在运行 · 请求全速':
-      snap.phase==='armed'?'等待升温或指定应用运行。':'正在按规则调节。';
-    byId('ruleStatus').textContent=msg || (snap.smart?status:active()?'请先恢复自动，结束手动调速。':empty);
-  }
+  // @controls
+  // @curve
+  // @history
   function render(state){
     const wasActive=active();
     const wasBusy=locked();
     snap=state;
     awaiting=false;
-    prefs={visible:snap.visible,showRPM:snap.showRPM,linked:snap.linked,duration:snap.duration};
+    prefs={visible:snap.visible,showRPM:snap.showRPM,showTemp:!!snap.showTemp,showIcon:snap.showIcon!==false,
+      linked:snap.linked,duration:snap.duration,turbo:snap.turbo || 180};
+    if (state.history) historyData=state.history;
     const n=snap.fans.length;
     const layout=snap.fans.map(f=>f.min+':'+f.max).join('/');
     if(layout!==config || n!==rows.length) {
@@ -257,23 +209,22 @@
         }
       }
     }
-    if(active() && (!wasActive || wasBusy) && snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
+    if(active() && !managed() && (!wasActive || wasBusy) && snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
       targets=snap.fans.map(f=>f.target);
     }
     byId('monitor').hidden=!n;
     byId('empty').hidden=!!n;
     byId('build').textContent='KazeBar '+snap.version+' · '+(snap.arch==='arm64'?'Apple 芯片':'Intel');
-    byId('duration').hidden=(page!=='main' && !snap.smart)||!n;
-    byId('build').hidden=!byId('duration').hidden;
+    footer();
     const critical=['unconfirmed','restore'].includes(snap.issue);
     const issue = critical ? snap.issue :
       (snap.eligible!=='ok' && snap.phase==='auto'?snap.eligible:snap.issue);
     let msg=messages[issue] || '';
     const hasRange=snap.fans.every(safeFan);
     const showControl=(hasRange && !['readOnly','inUse','offline'].includes(snap.eligible)) || active() || locked();
-    byId('adjust').hidden=snap.smart || !showControl;
-    byId('apply').hidden=!!snap.smart;
-    byId('actions').hidden=!snap.smart && ((!n && !active() && !locked()) || !showControl);
+    byId('adjust').hidden=managed() || !showControl;
+    byId('apply').hidden=managed();
+    byId('actions').hidden=!managed() && ((!n && !active() && !locked()) || !showControl);
     byId('link').hidden=n<2;
     if (!n) {
       const key=snap.eligible;
@@ -282,7 +233,7 @@
       byId('retry').hidden=key==='preparing';
       if (!critical) msg='';
     }
-    const phaseLabels={active:snap.smart?'智能调速':'手动调速',armed:'智能待命 · 系统自动',
+    const phaseLabels={active:snap.testing?'风扇自检':snap.smart?modeTitle():'手动调速',armed:'智能待命 · 系统自动',
       authorizing:'等待系统授权',starting:'正在应用',ending:'正在恢复'};
     const idleLabel=critical?'待检查':snap.eligible==='inUse'?'其他程序控制':snap.eligible==='readOnly'?'仅监测':snap.eligible==='hot'?'温度保护':'系统自动';
     byId('phase').textContent=phaseLabels[snap.phase]||idleLabel;
@@ -293,11 +244,13 @@
     byId('notice').className=critical?'danger':['expired','sleep','cancelled'].includes(issue)||snap.phase==='authorizing'?'info':'';
     byId('notice').querySelector('span').textContent=msg;
     document.body.classList.toggle('has-notice',!!msg);
-    renderPrefs();renderFans();refreshButtons();renderRules(msg);
+    renderPrefs();renderFans();refreshButtons();renderRules(msg);renderModes();renderTest();
+    if (page==='historyPage' && state.history) plotHistory();
+    if (page==='curvePage') syncEditor();
   }
   on('options',()=>showPage('settings'));
   on('rulesBtn',()=>showPage('rulesPage'));
-  on('backBtn',()=>showPage('main'));
+  on('backBtn',backPage);
   on('duration',()=>showPage('settings'));
   on('addRule',()=>send('addRule'));
   byId('curveEnabled').addEventListener('change',e=>send('curve',{enabled:e.target.checked}));
@@ -317,8 +270,10 @@
     if(prefs.linked) setGoal(0,targets[0]);
     savePrefs();
   });
-  for (const id of ['visible','showRPM']) byId(id).addEventListener('change',e=>{
-    prefs[id]=e.target.checked; savePrefs();
+  for (const id of ['visible','showRPM','showTemp','showIcon']) byId(id).addEventListener('change',e=>{
+    prefs[id]=e.target.checked;
+    if (!prefs.showIcon && !prefs.showRPM && !prefs.showTemp) prefs.showIcon=true;
+    savePrefs();
   });
   document.querySelectorAll('[data-seconds]').forEach(btn=>btn.addEventListener('click',()=>{
     prefs.duration=Number(btn.dataset.seconds);savePrefs();
@@ -330,7 +285,7 @@
     send('apply',{rpm:targets.slice(),seconds:prefs.duration});
   });
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape') {e.preventDefault();if(page!=='main') showPage('main'); else send('hide');}
+    if(e.key==='Escape') {e.preventDefault();if(page!=='main') backPage(); else send('hide');}
     if (e.metaKey && e.key===',') {e.preventDefault();showPage('settings');}
     if (e.metaKey && e.key.toLowerCase()==='q') {e.preventDefault();send('quit');}
   });

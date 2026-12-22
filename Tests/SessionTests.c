@@ -8,9 +8,20 @@
 #include <unistd.h>
 
 static _Atomic uint64_t now;
-static _Atomic int sensor;
+static _Atomic int sensor, stuckFan;
+static _Atomic bool blockRelease, nearMax;
+static bool write_control(void *ctx,uint32_t key,const KzValue *value) {
+    if (atomic_load(&blockRelease) && (key==KZ_MASK || (key & 255)=='d')) return false;
+    return write_fake(ctx,key,value);
+}
 static uint64_t clock_millis(void) { return atomic_load(&now); }
 static KzIO read_temperature(void *ctx,uint32_t key,KzValue *value) {
+    if (atomic_load(&nearMax) && key==kz_fan_key(0,'A','c')) {
+        *value=real(5900); return KZ_FOUND;
+    }
+    if (key==kz_fan_key(atomic_load(&stuckFan),'A','c')) {
+        *value=real(1400); return KZ_FOUND;
+    }
     if (key!=TEMP_KEY) return read_fake(ctx,key,value);
     int temp=atomic_load(&sensor);
     if (!temp) return KZ_ABSENT;
@@ -44,7 +55,10 @@ static void start(Harness *h, bool arm, int n, bool mirror) {
     h->service=(KzService){h->worker,c.bus,clock_millis,&h->stop};
     atomic_store(&now,10000);
     atomic_store(&sensor,48);
+    atomic_store(&stuckFan,-1);
+    atomic_store(&nearMax,false); atomic_store(&blockRelease,false);
     h->service.hardware.read=read_temperature;
+    h->service.hardware.write=write_control;
     CHECK(!pthread_create(&h->thread,NULL,serve,h));
 }
 
@@ -102,13 +116,13 @@ static void end(Harness *h,KzError why) {
 static void policy_ping(Harness *h, int degrees, bool boost) {
     atomic_store(&sensor,degrees);
     atomic_fetch_add(&now,1200);
-    KzRequest request={.protocol=KZ_PROTOCOL,.action=KZ_PING,.policyFlags=boost?KZ_BOOST:0};
+    KzRequest request={.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals.app=boost?KZ_MAXIMUM:KZ_NONE};
     CHECK(kz_send(h->client,&request,sizeof(request)));
 }
 
 static void run_policy(Harness *h,bool arm,int n,bool curve) {
     start(h,arm,n,true);
-    KzRequest request={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.policyFlags=curve?KZ_CURVE:0};
+    KzRequest request={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.plan={.flags=curve?KZ_CURVE:0,.profile=KZ_BALANCED,.curve=kz_default_curve()}};
     CHECK(kz_send(h->client,&request,sizeof(request)));
     expect(h,KZ_STARTING);
     CHECK(expect(h,KZ_ARMED).secondsLeft==300);
@@ -136,19 +150,24 @@ static void run_policy(Harness *h,bool arm,int n,bool curve) {
     }
 }
 
+static int step(KzPolicy *p, bool curve, bool boost, int temp, uint64_t at) {
+    KzPlan plan={.flags=curve?KZ_CURVE:0,.profile=KZ_BALANCED,.curve=kz_default_curve()};
+    KzSignals signals={.app=boost?KZ_MAXIMUM:KZ_NONE};
+    return (int)kz_policy_step(p,&plan,signals,temp,at).percent;
+}
 static void test_curve(void) {
     KzPolicy p={0};
-    CHECK(kz_policy_step(&p,true,false,54,100)==0);
-    CHECK(kz_policy_step(&p,true,false,55,200)==30);
-    CHECK(kz_policy_step(&p,true,false,52,300)==30);
-    CHECK(kz_policy_step(&p,true,false,78,400)==100);
-    CHECK(kz_policy_step(&p,true,false,55,5300)==100);
-    CHECK(kz_policy_step(&p,true,false,55,5400)==88);
-    CHECK(kz_policy_step(&p,true,false,55,10400)==76);
-    CHECK(kz_policy_step(&p,true,false,51,11000)==0);
-    CHECK(kz_policy_step(&p,true,false,52,11100)==0);
-    CHECK(kz_policy_step(&p,false,true,40,11200)==100);
-    CHECK(kz_policy_step(&p,false,true,-1,11300)==0);
+    CHECK(step(&p,true,false,54,100)==0);
+    CHECK(step(&p,true,false,55,200)==30);
+    CHECK(step(&p,true,false,52,300)==30);
+    CHECK(step(&p,true,false,78,400)==100);
+    CHECK(step(&p,true,false,55,5300)==100);
+    CHECK(step(&p,true,false,55,5400)==88);
+    CHECK(step(&p,true,false,55,10400)==76);
+    CHECK(step(&p,true,false,51,11000)==0);
+    CHECK(step(&p,true,false,52,11100)==0);
+    CHECK(step(&p,false,true,40,11200)==100);
+    CHECK(step(&p,false,true,-1,11300)==0);
     KzSnapshot system={.count=2,.fans={
         {.rpm=3600,.minimum=1200,.maximum=6000,.target=3500},
         {.rpm=3000,.minimum=1300,.maximum=6450,.target=4050}
@@ -158,6 +177,145 @@ static void test_curve(void) {
     CHECK(rpm[0]==3600 && rpm[1]==4050);
     kz_policy_goals(&system,100,rpm);
     CHECK(rpm[0]==6000 && rpm[1]==6450);
+}
+
+static void advance(Harness *h) {
+    atomic_fetch_add(&now,1100);
+    action(h,KZ_PING);
+}
+
+static void start_probe(Harness *h) {
+    action(h,KZ_PROBE);
+    expect(h,KZ_STARTING);
+}
+
+static void probes(Harness *h, bool arm, int n) {
+    start(h,arm,n,true);
+    start_probe(h);
+    KzReply rep=expect(h,KZ_ACTIVE);
+    CHECK(rep.secondsLeft==15 && rep.probe.count==(unsigned)n && !rep.probe.restored);
+    for (int i=0;i<n;i++) {
+        CHECK(rep.probe.before[i]==(arm?0:1400));
+        CHECK(rep.probe.goal[i]==(arm?1900:2100));
+        CHECK(rep.probe.measured[i]==-1);
+    }
+    advance(h);
+    rep=expect(h,KZ_ACTIVE);
+    CHECK(!rep.probe.passed);
+    advance(h);
+    rep=expect(h,KZ_ENDING);
+    CHECK(!rep.probe.restored);
+    rep=expect(h,KZ_ENDED);
+    CHECK(rep.reason==KZ_OK && rep.probe.passed==((1u<<n)-1) && rep.probe.restored);
+    for (int i=0;i<n;i++) CHECK(rep.probe.measured[i]==rep.probe.goal[i]);
+    finished(h,KZ_OK);
+
+    start(h,arm,n,true);
+    atomic_store(&stuckFan,n-1);
+    start_probe(h);
+    expect(h,KZ_ACTIVE);
+    for (int i=1;i<=13;i++) {
+        advance(h);
+        rep=expect(h,KZ_ACTIVE);
+        if (i>=2) CHECK(rep.probe.passed==(n==2?1u:0u));
+    }
+    advance(h);
+    expect(h,KZ_ENDING);
+    rep=expect(h,KZ_ENDED);
+    CHECK(rep.reason==KZ_STALLED && rep.probe.restored && rep.probe.passed==(n==2?1u:0u));
+    CHECK(rep.probe.measured[n-1]==1400);
+    finished(h,KZ_STALLED);
+
+    start(h,arm,n,true);
+    atomic_store(&nearMax,true);
+    start_probe(h);
+    end(h,KZ_HEADROOM); CHECK(!h->fake.writes);
+
+    start(h,arm,n,true);
+    atomic_store(&sensor,65);
+    start_probe(h);
+    end(h,KZ_HOT); CHECK(!h->fake.writes);
+
+    start(h,arm,n,true);
+    start_probe(h); expect(h,KZ_ACTIVE);
+    atomic_store(&sensor,66); advance(h);
+    end(h,KZ_HOT);
+
+    start(h,arm,n,true);
+    start_probe(h); expect(h,KZ_ACTIVE);
+    atomic_store(&sensor,0); advance(h);
+    end(h,KZ_SENSOR);
+
+    start(h,arm,n,true);
+    start_probe(h); expect(h,KZ_ACTIVE); action(h,KZ_STOP);
+    end(h,KZ_CANCELLED);
+
+    start(h,arm,n,true);
+    start_probe(h); expect(h,KZ_ACTIVE); close(h->client); h->client=-1;
+    finished(h,KZ_DISCONNECTED);
+
+    start(h,arm,n,true);
+    start_probe(h); expect(h,KZ_ACTIVE);
+    action(h,KZ_PROBE); end(h,KZ_INVALID);
+
+    start(h,arm,n,true);
+    start_probe(h); expect(h,KZ_ACTIVE);
+    atomic_store(&blockRelease,true);
+    advance(h); expect(h,KZ_ACTIVE); advance(h);
+    expect(h,KZ_ENDING); rep=expect(h,KZ_ENDED);
+    CHECK(rep.reason==KZ_RESTORE && !rep.probe.restored);
+    CHECK(!pthread_join(h->thread,NULL));
+    close(h->client);
+    CHECK(h->result==KZ_RESTORE && h->fake.delayTotal>=9000);
+}
+
+static void modes(Harness *h, bool arm, int n) {
+    const unsigned seconds[]={60,180,300};
+    for (unsigned k=0;k<3;++k) {
+        start(h,arm,n,true);
+        KzRequest turbo={.protocol=KZ_PROTOCOL,.action=KZ_TURBO,.seconds=seconds[k]};
+        CHECK(kz_send(h->client,&turbo,sizeof(turbo)));
+        expect(h,KZ_STARTING); expect(h,KZ_STARTING);
+        KzReply r=expect(h,KZ_ACTIVE);
+        CHECK(r.secondsLeft==seconds[k] && r.decision.percent==100);
+        for (unsigned i=0;i<seconds[k]/4-1;i++) {
+            atomic_fetch_add(&now,4000);
+            action(h,KZ_PING);
+            CHECK(expect(h,KZ_ACTIVE).secondsLeft==seconds[k]-4*(i+1));
+        }
+        atomic_fetch_add(&now,4000); action(h,KZ_PING);
+        end(h,KZ_EXPIRED);
+        for (int i=0;i<n;i++)
+            CHECK(kz_decode_rpm(look(&h->fake,kz_fan_key(i,'A','c')))==(arm?6100:6000)+i);
+    }
+    start(h,arm,n,true);
+    KzRequest cmd={.protocol=KZ_PROTOCOL,.action=KZ_TURBO,.seconds=900};
+    CHECK(kz_send(h->client,&cmd,sizeof(cmd))); end(h,KZ_INVALID); CHECK(!h->fake.writes);
+    start(h,arm,n,true);
+    cmd=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=900,
+                    .plan={.flags=KZ_CURVE,.profile=KZ_BALANCED,.curve=kz_default_curve()}};
+    cmd.plan.curve.temperature[1]=cmd.plan.curve.temperature[0];
+    CHECK(kz_send(h->client,&cmd,sizeof(cmd))); end(h,KZ_INVALID); CHECK(!h->fake.writes);
+    start(h,arm,n,true);
+    cmd.plan.curve=kz_default_curve();
+    cmd.plan.flags|=KZ_PREDICT;
+    cmd.signals.gpu=92;
+    CHECK(kz_send(h->client,&cmd,sizeof(cmd)));
+    expect(h,KZ_STARTING);expect(h,KZ_STARTING);
+    CHECK(expect(h,KZ_ACTIVE).decision.trigger==KZ_LOAD);
+    cmd=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals.app=KZ_SYSTEM};
+    atomic_fetch_add(&now,1200);
+    CHECK(kz_send(h->client,&cmd,sizeof(cmd)));
+    expect(h,KZ_STARTING);
+    CHECK(expect(h,KZ_ARMED).decision.profile==KZ_SYSTEM);
+    cmd.signals=(KzSignals){.power=KZ_PERFORMANCE};
+    atomic_fetch_add(&now,1200);
+    CHECK(kz_send(h->client,&cmd,sizeof(cmd)));
+    expect(h,KZ_STARTING);
+    CHECK(expect(h,KZ_ACTIVE).decision.trigger==KZ_POWER);
+    cmd.signals.cpu=101;
+    CHECK(kz_send(h->client,&cmd,sizeof(cmd)));
+    end(h,KZ_INVALID);
 }
 
 int main(void) {
@@ -229,17 +387,21 @@ int main(void) {
         CHECK(kz_send(h.client,&bad,sizeof(bad))); expect(&h,KZ_STARTING); end(&h,KZ_INVALID);
         CHECK(!h.fake.writes);
         start(&h,arm,n,true); action(&h,KZ_STOP); end(&h,KZ_OK); CHECK(!h.fake.writes);
+        probes(&h,arm,n);
+        modes(&h,arm,n);
         run_policy(&h,arm,n,false);
         run_policy(&h,arm,n,true);
 
         start(&h,arm,n,true);
-        KzRequest armed={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.policyFlags=KZ_CURVE};
+        KzRequest armed={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.plan={.flags=KZ_CURVE,.profile=KZ_BALANCED,.curve=kz_default_curve()}};
         CHECK(kz_send(h.client,&armed,sizeof(armed)));
         expect(&h,KZ_STARTING); expect(&h,KZ_ARMED);
         policy_ping(&h,0,true);
         end(&h,KZ_SENSOR);
         CHECK(!h.fake.writes);
     }
+    puts("PASS self-test: 40 sessions, one/two fans, partial response, heat, headroom and failed restore");
+    puts("PASS presets: 24 sessions, fixed turbo limits, power, app override, GPU and malformed plans");
     puts("PASS IPC: 44 one/two-fan sessions, rapid edits, stop, timeout, disconnect, stall, expiry, malformed input");
     puts("PASS smart cooling: 12 one/two-fan sessions, max override, cooldown, re-arm, heat and sensor loss");
 }

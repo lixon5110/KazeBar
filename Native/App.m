@@ -6,7 +6,10 @@
 #import <dispatch/dispatch.h>
 #import "Channel.h"
 #import "Hardware.h"
+#import <ServiceManagement/ServiceManagement.h>
 #import "Session.h"
+#import "Metrics.h"
+#import "Preferences.h"
 #import "PanelPayload.h"
 
 #include <math.h>
@@ -24,11 +27,7 @@
 #ifdef KAZE_SMOKE
 static BOOL quitUnderTest=NO;
 #endif
-static NSString *const PrefVisible=@"menuBarVisible";
-static NSString *const PrefRPM=@"menuBarRPM";
-static NSString *const PrefLink=@"linkFans";
-static NSString *const PrefDuration=@"seconds";
-static const CGFloat panelWidth=360, panelHeight=526;
+static const CGFloat panelWidth=360, panelHeight=564;
 static NSString *statusName(KzError error) { return [NSString stringWithUTF8String:kz_error_key(error)]; }
 
 static NSString *guardPath(void) {
@@ -87,10 +86,6 @@ static NSImage *menuIcon(void) {
 @end
 
 typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
-static NSString *const PrefRules=@"boostApplications";
-static NSString *const PrefCurve=@"temperatureCurve";
-static const NSUInteger RuleLimit=12;
-
 @interface KazeApp : NSObject <NSApplicationDelegate,NSWindowDelegate,WKScriptMessageHandler,WKNavigationDelegate> {
     NSStatusItem *_item;
     KazePanel *_panel;
@@ -102,6 +97,15 @@ static const NSUInteger RuleLimit=12;
     dispatch_queue_t _reader;
     KzHardware _hardware;
     KzSnapshot _snapshot;
+    KzMeter _meter;
+    KzMetrics _metrics;
+    KazeHistory *_history;
+    BOOL _showHistory, _historyDirty, _testing;
+    KzProbe _probe;
+    KzDecision _decision;
+    KzError _probeIssue;
+    NSString *_loginState, *_loginHint;
+    NSImage *_icon;
     BOOL _reading, _ready, _terminating, _asleep, _waitingForQuit, _pendingStart, _smart, _picking;
     Phase _phase;
     KzError _issue, _stopReason;
@@ -126,10 +130,12 @@ static const NSUInteger RuleLimit=12;
     _peer=-1;_listener.fd=-1;
     _reader=dispatch_queue_create("io.github.lixon5110.KazeBar.sensor",DISPATCH_QUEUE_SERIAL);
     _prefs=[NSUserDefaults standardUserDefaults];
-    [_prefs registerDefaults:@{PrefVisible:@YES,PrefRPM:@NO,PrefLink:@YES,PrefDuration:@900}];
-    _rules=[self storedRules];
-    [_prefs registerDefaults:@{PrefCurve:@YES}];
-    if (!kz_duration_ok((uint32_t)[_prefs integerForKey:PrefDuration])) [_prefs setInteger:900 forKey:PrefDuration];
+    registerSettings(_prefs);
+    _rules=storedRules(_prefs);
+    _history=[KazeHistory new];
+    _metrics=(KzMetrics){.cpu=-1,.gpu=-1};
+    _icon=menuIcon();
+    [self refreshLogin];
     _snapshot.status=KZ_PREPARING;
     _snapshot.hottest=-1;
     NSNotificationCenter *center=NSWorkspace.sharedWorkspace.notificationCenter;
@@ -137,12 +143,45 @@ static const NSUInteger RuleLimit=12;
     [center addObserver:self selector:@selector(didWake:) name:NSWorkspaceDidWakeNotification object:nil];
     [self configureEditMenu];
     [self configureStatus];
-    [self showPanel:nil];
+    // 'prdt' is keyAEPropData, 'lgit' is keyAELaunchedAsLogInItem.
+    NSAppleEventDescriptor *event=NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    BOOL login=[event paramDescriptorForKeyword:'prdt'].enumCodeValue=='lgit';
+    if (!login) [self showPanel:nil];
     [self scan:YES];
     [self setPolling:NO];
 #ifdef KAZE_SMOKE
     [self smokeStage:0];
 #endif
+}
+- (void)refreshLogin {
+    _loginState=@"off";
+#ifndef KAZE_SMOKE
+    SMAppServiceStatus status=SMAppService.mainAppService.status;
+    if (status==SMAppServiceStatusEnabled) _loginState=@"on";
+    if (status==SMAppServiceStatusRequiresApproval) _loginState=@"pending";
+#endif
+}
+- (void)changeLogin:(BOOL)enable {
+    _loginHint=nil;
+#ifndef KAZE_SMOKE
+    SMAppService *service=SMAppService.mainAppService;
+    if (enable && service.status==SMAppServiceStatusRequiresApproval) {
+        [SMAppService openSystemSettingsLoginItems];
+    } else {
+        NSError *error=nil;
+        BOOL ok=enable ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
+        if (!ok) _loginHint=@"请先移到“应用程序”，再检查系统设置中的登录项。";
+    }
+#else
+    (void)enable;
+#endif
+    [self refreshLogin];[self render];
+}
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+    (void)notification;
+    [self refreshLogin];
+    if ([_loginState isEqualToString:@"on"]) _loginHint=nil;
+    [self render];
 }
 - (void)configureEditMenu {
     NSMenu *bar=[[NSMenu alloc] initWithTitle:@""];
@@ -175,7 +214,7 @@ static const NSUInteger RuleLimit=12;
     }
     if (!_item) {
         _item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
-        _item.button.image=menuIcon();
+        _item.button.image=_icon;
         _item.button.imagePosition=NSImageLeft;
         _item.button.target=self;
         _item.button.action=@selector(statusClick:);
@@ -189,19 +228,29 @@ static const NSUInteger RuleLimit=12;
     if (!_item) return;
     int top=-1;
     NSMutableString *tip=[NSMutableString stringWithString:@"KazeBar"];
-    if (_smart) [tip appendString:@" · 智能调速"];
+    if (_testing) [tip appendString:@" · 风扇自检"];
+    else if (_smart) [tip appendString:_wanted.action==KZ_TURBO?@" · 极速散热":@" · 智能调速"];
     else if (_phase==Active) [tip appendString:@" · 手动调速"];
     for (int i=0;i<_snapshot.count;i++) {
         int speed=_snapshot.fans[i].rpm;
         if (speed>top) top=speed;
         if (speed>=0) [tip appendFormat:@"\n风扇 %d   %d RPM",i+1,speed];
     }
-    if (!_panel.visible && _phase==Idle && ![_prefs boolForKey:PrefRPM])
-        tip=[NSMutableString stringWithString:@"KazeBar · 点击查看风扇"];
+    if (_snapshot.hottest>0) [tip appendFormat:@"\n最高温度   %d °C",_snapshot.hottest];
     if (_snapshot.status==KZ_FANLESS) [tip appendString:@" · 没有内置风扇"];
     if (_snapshot.status==KZ_OFFLINE) [tip appendString:@" · 暂时无法读取"];
+    if (_remaining) [tip appendFormat:@"\n剩余 %u:%02u",_remaining/60,_remaining%60];
     _item.button.toolTip=tip;
-    NSString *title=[_prefs boolForKey:PrefRPM] && top>=0 ? [NSString stringWithFormat:@" %d",top] : @"";
+    NSMutableArray *parts=[NSMutableArray array];
+    if ([_prefs boolForKey:PrefTemp] && _snapshot.hottest>0)
+        [parts addObject:[NSString stringWithFormat:@"%d°",_snapshot.hottest]];
+    if ([_prefs boolForKey:PrefRPM] && top>=0)
+        [parts addObject:[NSString stringWithFormat:@"%d",top]];
+    // Always leave a clickable fallback when telemetry disappears.
+    BOOL icon=[_prefs boolForKey:PrefIcon] || !parts.count;
+    if ((BOOL)(_item.button.image!=nil)!=icon) _item.button.image=icon?_icon:nil;
+    NSString *title=[parts componentsJoinedByString:@" "];
+    if (title.length && icon) title=[@" " stringByAppendingString:title];
     if (![_item.button.title isEqualToString:title]) _item.button.title=title;
 }
 
@@ -212,6 +261,15 @@ static const NSUInteger RuleLimit=12;
         NSMenu *menu=[[NSMenu alloc] initWithTitle:@"KazeBar"];
         [menu addItemWithTitle:@"打开面板" action:@selector(showPanel:) keyEquivalent:@""].target=self;
         if (_phase!=Idle) [menu addItemWithTitle:@"恢复自动调速" action:@selector(reset:) keyEquivalent:@""].target=self;
+        else if ([self canStartControl] && _snapshot.hottest>0) {
+            [menu addItem:[NSMenuItem separatorItem]];
+            for (NSNumber *duration in @[@60,@180,@300]) {
+                NSString *label=[NSString stringWithFormat:@"极速散热 %d 分钟",duration.intValue/60];
+                NSMenuItem *choice=[menu addItemWithTitle:label action:@selector(quickTurbo:) keyEquivalent:@""];
+                choice.target=self;
+                choice.tag=duration.integerValue;
+            }
+        }
         [menu addItem:[NSMenuItem separatorItem]];
         [menu addItemWithTitle:_phase==Idle?@"退出 KazeBar":@"恢复自动并退出" action:@selector(terminate:) keyEquivalent:@"q"].target=NSApp;
         [NSMenu popUpContextMenu:menu withEvent:e forView:_item.button];
@@ -247,7 +305,7 @@ static const NSUInteger RuleLimit=12;
     [self loadPanel];
 }
 - (void)loadPanel {
-    _ready=NO;
+    _ready=NO;_showHistory=NO;
     NSString *html=[[NSString alloc] initWithBytes:kz_panel length:sizeof(kz_panel) encoding:NSUTF8StringEncoding];
     [_web loadHTMLString:html baseURL:nil];
 }
@@ -264,6 +322,7 @@ static const NSUInteger RuleLimit=12;
     (void)sender;
     if (!_panel) [self makePanel];
     _hideTime=0;
+    [self refreshLogin];
     NSWindow *window=_item.button.window;
     if (window && window.screen && window.visible) {
         NSRect area=window.screen.visibleFrame;
@@ -301,7 +360,10 @@ static const NSUInteger RuleLimit=12;
 #else
     if (_asleep || _reading || _terminating) return;
     _reading=YES;
-    _nextScan=kz_millis()+950;
+    BOOL frequent=_panel.visible || _phase!=Idle ||
+        (_item && ([_prefs boolForKey:PrefRPM] || [_prefs boolForKey:PrefTemp]));
+    _nextScan=kz_millis()+(frequent ? 950 : 4900);
+    BOOL sampleLoad=_panel.visible || (_smart && _wanted.action==KZ_ARM);
     dispatch_async(_reader,^{
         @autoreleasepool {
             if (reopen) kz_close(&self->_hardware);
@@ -311,10 +373,15 @@ static const NSUInteger RuleLimit=12;
                 if (kz_scan(&bus,&latest)==KZ_OFFLINE) kz_close(&self->_hardware);
                 if (kz_translated() && latest.count) latest.status=KZ_READ_ONLY;
             }
+            KzMetrics metrics=sampleLoad ? kz_metrics(&self->_meter) : (KzMetrics){.cpu=-1,.gpu=-1};
+            if (!sampleLoad) self->_meter.ready=false;
             dispatch_async(dispatch_get_main_queue(),^{
                 self->_reading=NO;
                 if (self->_asleep || self->_terminating) return;
                 self->_snapshot=latest;
+                self->_metrics=metrics;
+                int64_t millis=(int64_t)(NSDate.date.timeIntervalSince1970*1000);
+                if ([self->_history record:&latest at:millis]) self->_historyDirty=YES;
                 [self refreshStatus];[self render];
             });
         }
@@ -332,42 +399,41 @@ static const NSUInteger RuleLimit=12;
     }
     NSArray *phases=@[@"auto",@"authorizing",@"starting",@"active",@"ending",@"armed"];
     NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: KZ_VERSION;
-    NSDictionary *model=@{
+    NSMutableArray *results=[NSMutableArray array];
+    for (uint32_t i=0;i<_probe.count && i<KZ_MAX_FANS;i++) {
+        [results addObject:@{@"before":@(_probe.before[i]),@"goal":@(_probe.goal[i]),
+            @"measured":@(_probe.measured[i]),@"passed":@((_probe.passed & (1u<<i))!=0)}];
+    }
+    NSString *preset=@"";
+    if (_testing) preset=@"test";
+    else if (_smart) preset=_wanted.action==KZ_TURBO ? @"maximum" : profileName((KzProfile)_wanted.plan.profile);
+    NSMutableDictionary *model=[@{
         @"fans":fans,@"phase":phases[_phase],@"remaining":@(_remaining),
         @"temp":@(_snapshot.hottest),@"thermal":@(_snapshot.thermal),
         @"eligible":statusName(_snapshot.status),@"issue":statusName(_issue),
         @"visible":@([_prefs boolForKey:PrefVisible]),@"showRPM":@([_prefs boolForKey:PrefRPM]),
         @"linked":@([_prefs boolForKey:PrefLink]),@"duration":@([_prefs integerForKey:PrefDuration]),
         @"arch":KZ_ARCH,@"version":version,@"smart":@(_smart),@"rules":_rules ?: @[],
-        @"curve":@([_prefs boolForKey:PrefCurve]),@"matched":_matchedApp ?: @""
-    };
+        @"curve":@([_prefs boolForKey:PrefCurve]),@"matched":_matchedApp ?: @"",
+        @"nodes":[_prefs arrayForKey:PrefNodes],@"defaults":encodeCurve(kz_default_curve()),
+        @"predict":@([_prefs boolForKey:PrefPredict]),@"powerAware":@([_prefs boolForKey:PrefPower]),
+        @"cooldown":@([_prefs integerForKey:PrefCooldown]),@"turbo":@([_prefs integerForKey:PrefTurbo]),
+        @"showTemp":@([_prefs boolForKey:PrefTemp]),@"showIcon":@([_prefs boolForKey:PrefIcon]),
+        @"login":_loginState ?: @"off",@"loginHint":_loginHint ?: @"",
+        @"cpu":@(_metrics.cpu),@"gpu":@(_metrics.gpu),@"source":@(_metrics.power),
+        @"preset":preset,@"effective":profileName((KzProfile)_decision.profile),
+        @"trigger":triggerName((KzTrigger)_decision.trigger),@"percent":@(_decision.percent),
+        @"coolLeft":@(_decision.delayLeft),@"testing":@(_testing),@"results":results,
+        @"restored":@(_probe.restored!=0),@"probeIssue":statusName(_probeIssue)
+    } mutableCopy];
+    if (_showHistory && _historyDirty) {
+        model[@"history"]=_history.points;
+        _historyDirty=NO;
+    }
     NSData *json=[NSJSONSerialization dataWithJSONObject:model options:0 error:NULL];
     if (!json) return;
     NSString *arg=[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
     [_web evaluateJavaScript:[NSString stringWithFormat:@"window.kazeRender(%@)",arg] completionHandler:nil];
-}
-
-static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
-    if (![obj isKindOfClass:[NSNumber class]]) return NO;
-    double v=[obj doubleValue];
-    return isfinite(v) && trunc(v)==v && v>=lo && v<=hi;
-}
-
-static BOOL validRuleText(id text, NSUInteger limit) {
-    return [text isKindOfClass:NSString.class] && [text length]>0 && [text length]<=limit;
-}
-
-- (NSArray<NSDictionary<NSString *,NSString *> *> *)storedRules {
-    NSMutableArray *rules=[NSMutableArray array];
-    for (id record in [_prefs arrayForKey:PrefRules]) {
-        if (![record isKindOfClass:NSDictionary.class]) continue;
-        NSString *identifier=record[@"id"], *name=record[@"name"];
-        if (!validRuleText(identifier,255) || !validRuleText(name,160)) continue;
-        if ([[rules valueForKey:@"id"] containsObject:identifier]) continue;
-        [rules addObject:@{@"id":identifier,@"name":name}];
-        if (rules.count==RuleLimit) break;
-    }
-    return rules.copy;
 }
 
 - (void)addRule {
@@ -391,7 +457,7 @@ static BOOL validRuleText(id text, NSUInteger limit) {
             NSString *name=url.URLByDeletingPathExtension.lastPathComponent;
             if (!validRuleText(identifier,255) || !validRuleText(name,160) || [ids containsObject:identifier] ||
                 [identifier isEqualToString:NSBundle.mainBundle.bundleIdentifier]) continue;
-            [rules addObject:@{@"id":identifier, @"name":name}];
+            [rules addObject:@{@"id":identifier, @"name":name,@"mode":@"maximum"}];
             [ids addObject:identifier];
         }
         self->_rules=rules.copy;
@@ -400,7 +466,15 @@ static BOOL validRuleText(id text, NSUInteger limit) {
     }];
 }
 
-- (uint32_t)boostFlag {
+- (KzSignals)currentSignals {
+    KzSignals signals={0};
+    if (!_smart || _wanted.action!=KZ_ARM) return signals;
+    if ([_prefs boolForKey:PrefPower]) {
+        if (_metrics.power==KzOnBattery) signals.power=KZ_ECO;
+        if (_metrics.power==KzOnAC) signals.power=KZ_PERFORMANCE;
+    }
+    if (_metrics.cpu>0) signals.cpu=(uint32_t)_metrics.cpu;
+    if (_metrics.gpu>0) signals.gpu=(uint32_t)_metrics.gpu;
     NSString *match=nil;
     if (_rules.count) {
         NSMutableSet *running=[NSMutableSet set];
@@ -409,17 +483,57 @@ static BOOL validRuleText(id text, NSUInteger limit) {
         }
         for (NSDictionary *rule in _rules) {
             if (![running containsObject:rule[@"id"]]) continue;
-            match=rule[@"name"];
-            break;
+            KzProfile profile=ruleProfile(rule[@"mode"] ?: @"maximum");
+            if (profile>signals.app) {
+                signals.app=profile;
+                match=rule[@"name"];
+            }
         }
     }
     _matchedApp=match;
-    return match ? KZ_BOOST : 0;
+    return signals;
 }
 
 - (BOOL)canStartControl {
     return !_asleep && _phase==Idle && _snapshot.status==KZ_OK && !kz_translated() &&
         _issue!=KZ_RESTORE && _issue!=KZ_UNCONFIRMED;
+}
+
+- (void)startPreset:(KzProfile)mode seconds:(uint32_t)duration {
+    if (![self canStartControl]) { [self render]; return; }
+    if (_snapshot.hottest<=0) { [self report:KZ_SENSOR]; return; }
+    if (mode==KZ_MAXIMUM) {
+        if (!kz_turbo_duration_ok(duration)) { [self report:KZ_INVALID]; return; }
+        _wanted=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_TURBO,.seconds=duration};
+    } else {
+        KzPlan plan=coolingPlan(_prefs,mode);
+        if (!kz_plan_valid(&plan) || (!(plan.flags & KZ_CURVE) && !_rules.count &&
+            !([_prefs boolForKey:PrefPower] && _metrics.power!=KzNoBattery))) {
+            [self report:KZ_INVALID];return;
+        }
+        _wanted=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_ARM,.plan=plan,
+                            .seconds=(uint32_t)[_prefs integerForKey:PrefDuration]};
+    }
+    _issue=KZ_OK;
+    _smart=YES;
+    [self requestControl];
+}
+
+- (void)quickTurbo:(NSMenuItem *)choice {
+    [self showPanel:nil];
+    [self startPreset:KZ_MAXIMUM seconds:(uint32_t)choice.tag];
+}
+
+- (void)startProbe {
+    if (![self canStartControl]) { [self render];return; }
+    _probe=(KzProbe){0};
+    _probeIssue=KZ_OK;
+    if (_snapshot.hottest<=0) { [self report:KZ_SENSOR];return; }
+    if (_snapshot.hottest>=KZ_PROBE_LIMIT_C || _snapshot.thermal!=0) { [self report:KZ_HOT];return; }
+    _issue=KZ_OK;
+    _testing=YES;
+    _wanted=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_PROBE};
+    [self requestControl];
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -434,7 +548,26 @@ static BOOL validRuleText(id text, NSUInteger limit) {
     else if ([type isEqualToString:@"quit"]) [NSApp terminate:nil];
     else if ([type isEqualToString:@"automatic"]) [self reset:nil];
     else if ([type isEqualToString:@"retry"]) [self scan:YES];
+    else if ([type isEqualToString:@"history"] && validInteger(body[@"shown"],0,1)) {
+        _showHistory=[body[@"shown"] boolValue];
+        _historyDirty=YES;
+        if (_showHistory) [self render];
+    } else if ([type isEqualToString:@"login"] && validInteger(body[@"enabled"],0,1)) {
+        [self changeLogin:[body[@"enabled"] boolValue]];
+    } else if ([type isEqualToString:@"probe"]) [self startProbe];
     else if ([type isEqualToString:@"addRule"]) [self addRule];
+    else if ([type isEqualToString:@"ruleMode"] && _phase==Idle &&
+             validRuleText(body[@"id"],255) && ruleProfile(body[@"mode"])) {
+        NSMutableArray *rules=[_rules mutableCopy];
+        for (NSUInteger i=0;i<rules.count;i++) {
+            NSDictionary *old=rules[i];
+            if ([old[@"id"] isEqual:body[@"id"]])
+                rules[i]=@{@"id":old[@"id"],@"name":old[@"name"],@"mode":body[@"mode"]};
+        }
+        _rules=rules.copy;
+        [_prefs setObject:_rules forKey:PrefRules];
+        [self render];
+    }
     else if ([type isEqualToString:@"removeRule"] && _phase==Idle && validRuleText(body[@"id"],255)) {
         NSMutableArray *rules=[_rules mutableCopy];
         [rules filterUsingPredicate:[NSPredicate predicateWithFormat:@"id != %@",body[@"id"]]];
@@ -444,26 +577,41 @@ static BOOL validRuleText(id text, NSUInteger limit) {
     } else if ([type isEqualToString:@"curve"] && _phase==Idle && validInteger(body[@"enabled"],0,1)) {
         [_prefs setBool:[body[@"enabled"] boolValue] forKey:PrefCurve];
         [self render];
-    } else if ([type isEqualToString:@"arm"]) {
-        BOOL curve=[_prefs boolForKey:PrefCurve];
-        if (![self canStartControl] || (!curve && !_rules.count)) { [self render]; return; }
-        if (_snapshot.hottest<=0) { [self report:KZ_SENSOR]; return; }
-        _smart=YES;
-        _wanted=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=(uint32_t)[_prefs integerForKey:PrefDuration],
-                            .policyFlags=curve ? KZ_CURVE : 0};
-        [self requestControl];
+    } else if ([type isEqualToString:@"nodes"] && _phase==Idle) {
+        KzCurve curve;
+        if (!decodeCurve(body[@"points"],&curve)) { [self report:KZ_INVALID]; return; }
+        [_prefs setObject:encodeCurve(curve) forKey:PrefNodes];
+        [self render];
+    } else if ([type isEqualToString:@"policy"] && _phase==Idle &&
+               validInteger(body[@"predict"],0,1) && validInteger(body[@"powerAware"],0,1) &&
+               validCooldown(body[@"cooldown"])) {
+        [_prefs setBool:[body[@"predict"] boolValue] forKey:PrefPredict];
+        [_prefs setBool:[body[@"powerAware"] boolValue] forKey:PrefPower];
+        [_prefs setInteger:[body[@"cooldown"] integerValue] forKey:PrefCooldown];
+        [self render];
+    } else if ([type isEqualToString:@"arm"]) [self startPreset:KZ_NONE seconds:0];
+    else if ([type isEqualToString:@"preset"]) {
+        KzProfile mode=ruleProfile(body[@"mode"]);
+        if (mode==KZ_SYSTEM) [self reset:nil];
+        else if (mode) [self startPreset:mode seconds:(uint32_t)[_prefs integerForKey:PrefTurbo]];
     }
     else if ([type isEqualToString:@"preferences"]) {
         if (!validInteger(body[@"visible"],0,1) || !validInteger(body[@"showRPM"],0,1) ||
+            !validInteger(body[@"showIcon"],0,1) || !validInteger(body[@"showTemp"],0,1) ||
+            !validInteger(body[@"turbo"],60,300) || !kz_turbo_duration_ok([body[@"turbo"] unsignedIntValue]) ||
             !validInteger(body[@"linked"],0,1) || !validInteger(body[@"duration"],300,1800) ||
             !kz_duration_ok([body[@"duration"] unsignedIntValue])) return;
         [_prefs setBool:[body[@"visible"] boolValue] forKey:PrefVisible];
         [_prefs setBool:[body[@"showRPM"] boolValue] forKey:PrefRPM];
+        BOOL icon=[body[@"showIcon"] boolValue] || !([body[@"showTemp"] boolValue] || [body[@"showRPM"] boolValue]);
+        [_prefs setBool:icon forKey:PrefIcon];
+        [_prefs setBool:[body[@"showTemp"] boolValue] forKey:PrefTemp];
+        [_prefs setInteger:[body[@"turbo"] integerValue] forKey:PrefTurbo];
         [_prefs setBool:[body[@"linked"] boolValue] forKey:PrefLink];
         [_prefs setInteger:[body[@"duration"] integerValue] forKey:PrefDuration];
         [self configureStatus];[self render];
     } else if ([type isEqualToString:@"apply"]) {
-        if (_asleep || _smart || (_phase!=Active && ![self canStartControl])) { [self render];return; }
+        if (_asleep || _smart || _testing || (_phase!=Active && ![self canStartControl])) { [self render];return; }
         NSArray *rpm=body[@"rpm"];
         if (![rpm isKindOfClass:NSArray.class] || rpm.count==0 || rpm.count>KZ_MAX_FANS ||
             !validInteger(body[@"seconds"],300,1800) || !kz_duration_ok([body[@"seconds"] unsignedIntValue])) {
@@ -540,7 +688,7 @@ static BOOL validRuleText(id text, NSUInteger limit) {
 - (void)submit {
     _pendingStart=YES;
     _lastPing=_lastReply=kz_millis();
-    if (_smart) _wanted.policyFlags=(_wanted.policyFlags & KZ_CURVE) | [self boostFlag];
+    _wanted.signals=[self currentSignals];
     if (!kz_send(_peer,&_wanted,sizeof(_wanted))) { [self finish:KZ_UNCONFIRMED];return; }
     [self phase:Starting];
 }
@@ -567,7 +715,12 @@ static BOOL validRuleText(id text, NSUInteger limit) {
     _peer=-1;_received=0;_launcher=nil;_remaining=0;
     _smart=NO;_matchedApp=nil;_pendingStart=NO;
     if (_activity) { [NSProcessInfo.processInfo endActivity:_activity];_activity=nil; }
-    if (reason==KZ_OK && _stopReason==KZ_SLEEP) reason=KZ_SLEEP;
+    if ((reason==KZ_OK || reason==KZ_CANCELLED) && _stopReason==KZ_SLEEP) reason=KZ_SLEEP;
+    if (_testing) {
+        _probeIssue=reason;
+        _testing=NO;
+    }
+    _decision=(KzDecision){0};
     _stopReason=KZ_OK;
     [self setPolling:NO];
     [self phase:Idle];[self report:reason];
@@ -606,6 +759,8 @@ static BOOL validRuleText(id text, NSUInteger limit) {
                 [self finish:KZ_UNCONFIRMED];return;
             }
             _lastReply=now;
+            if (_testing) _probe=_incoming.probe;
+            if (_smart) _decision=_incoming.decision;
             if (_incoming.state==KZ_ENDED) { [self finish:(KzError)_incoming.reason];return; }
             if (_incoming.state==KZ_ENDING && _phase!=Ending) [self phase:Ending];
             if (_incoming.state==KZ_STARTING) {
@@ -621,7 +776,7 @@ static BOOL validRuleText(id text, NSUInteger limit) {
             }
         }
         if (_phase!=Ending && now>=_lastPing && now-_lastPing>=950) {
-            KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING,.policyFlags=_smart ? [self boostFlag] : 0};
+            KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals=[self currentSignals]};
             if (!kz_send(_peer,&ping,sizeof(ping))) { [self finish:KZ_UNCONFIRMED];return; }
             _lastPing=now;
         }
@@ -632,11 +787,11 @@ static BOOL validRuleText(id text, NSUInteger limit) {
         }
     }
     if (_issue!=KZ_OK && _clearIssue && now>=_clearIssue) [self report:KZ_OK];
-    if (now>=_nextScan && (_panel.visible || _phase!=Idle || (_item && [_prefs boolForKey:PrefRPM]))) [self scan:NO];
+    if (now>=_nextScan) [self scan:NO];
     // A hidden idle panel does not keep a web content process alive indefinitely.
     if (_hideTime && now>=_hideTime && now-_hideTime>=30000 && !_panel.visible) {
         [_web.configuration.userContentController removeScriptMessageHandlerForName:@"kaze"];
-        _panel.delegate=nil;
+        _panel.delegate=nil;_showHistory=NO;
         [_panel close]; _web=nil; _panel=nil;_ready=NO;_hideTime=0;
     }
 }
@@ -645,7 +800,7 @@ static BOOL validRuleText(id text, NSUInteger limit) {
     (void)note;
     _asleep=YES;
     [self stop:KZ_SLEEP];
-    dispatch_async(_reader,^{ kz_close(&self->_hardware); });
+    dispatch_async(_reader,^{ kz_close(&self->_hardware); self->_meter.ready=false; });
 }
 - (void)didWake:(NSNotification *)note {
     (void)note;

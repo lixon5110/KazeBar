@@ -8,7 +8,7 @@ const char *kz_error_key(KzError error) {
     static const char *const keys[] = {
         "ok", "offline", "fanless", "readOnly", "inUse", "invalid", "hot",
         "write", "verify", "restore", "stalled", "expired", "disconnected",
-        "cancelled", "sleep", "unauthorized", "sensor", "preparing", "unconfirmed", "integrity"
+        "cancelled", "sleep", "unauthorized", "sensor", "preparing", "unconfirmed", "integrity", "headroom"
     };
     _Static_assert(sizeof(keys) / sizeof(*keys) == KZ_ERROR_COUNT, "missing status text");
     return (unsigned)error < KZ_ERROR_COUNT ? keys[error] : "unconfirmed";
