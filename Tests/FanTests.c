@@ -91,7 +91,7 @@ static void silicon(void) {
     CHECK(kz_set(&c,pair,1)==KZ_OK && kz_restore(&c));
     m.missing=kz_fan_key(0,'m','d'); put(&m,kz_fan_key(0,'M','d'),byte(3));
     CHECK(kz_set(&c,pair,1)==KZ_OK && kz_restore(&c));
-    CHECK(look(&m,kz_fan_key(0,'M','d'))->bytes[0]==3);
+    CHECK(look(&m,kz_fan_key(0,'M','d'))->bytes[0]==0);
     c=fake_open(&m,true,1); m.requireTest=true; m.cancel=true;
     CHECK(kz_set(&c,pair,1)==KZ_CANCELLED && !kz_claimed(&c));
     c=fake_open(&m,true,1); m.requireTest=true; m.hotDuringRequest=true;

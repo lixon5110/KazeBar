@@ -127,6 +127,13 @@ def test(browser, name):
     show(2,phase='active',eligible='inUse',duration=300,remaining=298,visible=False)
     assert get('#durationLabel').inner_text()=='4:58 后恢复'
     assert get('#quit span').inner_text()=='恢复并退出'
+    assert '等待响应' in get('#phase').inner_text()
+    stable=fixture(2)['fans']
+    for fan in stable:fan['rpm']=fan['target']-60
+    show(2,phase='active',eligible='inUse',fans=stable)
+    assert '已达目标' in get('#phase').inner_text()
+    get('.range input').first.press('ArrowRight')
+    assert '待应用' in get('#phase').inner_text()
     get('#automatic').click();assert last()=={'type':'automatic'}
     show(2,phase='ending')
     assert get('#apply').is_disabled()

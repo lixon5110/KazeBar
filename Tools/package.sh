@@ -25,4 +25,18 @@ for exe in KazeBar KazeGuard; do
     test "$(lipo -archs "$mount/KazeBar.app/Contents/MacOS/$exe")" = "$arch"
     cmp "$mount/KazeBar.app/Contents/MacOS/$exe" "$app/Contents/MacOS/$exe"
 done
+if [[ "${KAZE_LAUNCH_TEST:-0}" == 1 && "$arch" == "$(uname -m)" ]]; then
+    # Run the actual mounted GUI without requesting control or touching fan keys.
+    python3 - "$mount/KazeBar.app/Contents/MacOS/KazeBar" <<'PYLAUNCH'
+import subprocess, sys
+with subprocess.Popen([sys.argv[1]]) as app:
+    try:
+        code = app.wait(timeout=5)
+        raise SystemExit(f"Mounted app exited during launch ({code})")
+    except subprocess.TimeoutExpired:
+        app.terminate()
+        app.wait(timeout=10)
+        print("PASS mounted KazeBar launch in monitoring mode")
+PYLAUNCH
+fi
 shasum -a 256 "$dmg"

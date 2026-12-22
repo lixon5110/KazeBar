@@ -19,6 +19,9 @@
 #define KZ_ARCH @"x86_64"
 #endif
 
+#ifdef KAZE_SMOKE
+static BOOL quitUnderTest=NO;
+#endif
 static NSString *const PrefVisible=@"menuBarVisible";
 static NSString *const PrefRPM=@"menuBarRPM";
 static NSString *const PrefLink=@"linkFans";
@@ -70,7 +73,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
     dispatch_queue_t _reader;
     KzHardware _hardware;
     KzSnapshot _snapshot;
-    BOOL _reading, _ready, _terminating, _asleep, _waitingForQuit;
+    BOOL _reading, _ready, _terminating, _asleep, _waitingForQuit, _pendingStart;
     Phase _phase;
     KzError _issue, _stopReason;
     KzListener _listener;
@@ -159,6 +162,8 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
         if (speed>top) top=speed;
         if (speed>=0) [tip appendFormat:@"\n风扇 %d   %d RPM",i+1,speed];
     }
+    if (!_panel.visible && _phase==Idle && ![_prefs boolForKey:PrefRPM])
+        tip=[NSMutableString stringWithString:@"KazeBar · 点击查看风扇"];
     if (_snapshot.status==KZ_FANLESS) [tip appendString:@" · 没有内置风扇"];
     if (_snapshot.status==KZ_OFFLINE) [tip appendString:@" · 暂时无法读取"];
     _item.button.toolTip=tip;
@@ -245,6 +250,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
 - (void)hidePanel {
     [_panel orderOut:nil];
     _hideTime=kz_millis();
+    [self refreshStatus];
 }
 - (void)windowDidResignKey:(NSNotification *)notification {
     (void)notification;
@@ -335,7 +341,8 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
         [self configureStatus];[self render];
     } else if ([type isEqualToString:@"apply"]) {
         if (_asleep || (_phase!=Idle && _phase!=Active)) { [self render];return; }
-        if (_phase==Idle && (_snapshot.status!=KZ_OK || kz_translated())) { [self render];return; }
+        if (_phase==Idle && (_issue==KZ_RESTORE || _issue==KZ_UNCONFIRMED ||
+                           _snapshot.status!=KZ_OK || kz_translated())) { [self render];return; }
         NSArray *rpm=body[@"rpm"];
         if (![rpm isKindOfClass:NSArray.class] || rpm.count==0 || rpm.count>KZ_MAX_FANS ||
             !validInteger(body[@"seconds"],300,1800) || !kz_duration_ok([body[@"seconds"] unsignedIntValue])) {
@@ -409,6 +416,7 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
     [self phase:Authorizing];[self setPolling:YES];
 }
 - (void)submit {
+    _pendingStart=YES;
     _lastPing=_lastReply=kz_millis();
     if (!kz_send(_peer,&_wanted,sizeof(_wanted))) { [self finish:KZ_UNCONFIRMED];return; }
     [self phase:Starting];
@@ -476,7 +484,8 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
             _lastReply=now;
             if (_incoming.state==KZ_ENDED) { [self finish:(KzError)_incoming.reason];return; }
             if (_incoming.state==KZ_ENDING && _phase!=Ending) [self phase:Ending];
-            if (_incoming.state==KZ_ACTIVE && _phase!=Ending) {
+            if (_incoming.state==KZ_STARTING) _pendingStart=NO;
+            if (_incoming.state==KZ_ACTIVE && _phase!=Ending && !_pendingStart) {
                 _remaining=_incoming.secondsLeft;
                 if (_phase!=Active) { [self phase:Active];[self scan:NO]; }
                 else [self render];
@@ -487,7 +496,7 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
             if (!kz_send(_peer,&ping,sizeof(ping))) { [self finish:KZ_UNCONFIRMED];return; }
             _lastPing=now;
         }
-        if ((_phase==Ending && now>=_phaseTime && now-_phaseTime>12000) ||
+        if ((_phase==Ending && now>=_phaseTime && now-_phaseTime>15000) ||
             (_phase==Active && now>=_lastReply && now-_lastReply>8500) ||
             (_phase==Starting && now>=_phaseTime && now-_phaseTime>30000)) {
             [self finish:KZ_UNCONFIRMED];return;
@@ -525,6 +534,11 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
 }
 - (void)applicationWillTerminate:(NSNotification *)note {
     (void)note;
+#ifdef KAZE_SMOKE
+    if (!quitUnderTest || _phase!=Idle || _peer!=-1 || _activity || _issue!=KZ_OK) exit(12);
+    puts("PASS native quit: released the controller before application termination");
+    fflush(stdout);
+#endif
     [_timer invalidate];
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
     kz_unlisten(&_listener);

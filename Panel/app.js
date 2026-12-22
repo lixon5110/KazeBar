@@ -34,7 +34,7 @@
   const locked = () => awaiting || ['authorizing','starting','ending'].includes(snap?.phase);
   const active = () => snap?.phase === 'active';
   const canControl = () => !!snap?.fans.length && snap.fans.every(safeFan) &&
-    (active() || snap.eligible === 'ok');
+    !['restore','unconfirmed'].includes(snap.issue) && (active() || snap.eligible === 'ok');
   const svgNS = 'http://www.w3.org/2000/svg';
   function shape(parent, tag, attrs) {
     const el=document.createElementNS(svgNS,tag);
@@ -62,7 +62,7 @@
     gauge.setAttribute('role','img');
     const svg=shape(gauge,'svg',{class:'face',viewBox:'0 0 190 166','aria-hidden':'true'});
     shape(svg,'path',{class:'track',d:arc(1)});
-    const live=shape(svg,'path',{class:'live'});
+    const live=shape(svg,'path',{class:'live',d:arc(1),pathLength:100});
     let marks='';
     for(let k=0;k<=32;k++) {
       marks+='M'+point(k/32,66).join(' ')+'L'+point(k/32,k%4===0?60:63).join(' ');
@@ -131,6 +131,12 @@
   }
   function refreshButtons() {
     const invalid=rows.some(r=>r.num.getAttribute('aria-invalid')==='true');
+    if (active()) {
+      const dirty=snap.fans.some((f,i)=>f.target!==targets[i]);
+      const synced=snap.fans.length>0 && snap.fans.every(f=>
+        f.rpm>0 && f.target>0 && Math.abs(f.target-f.rpm)<=Math.max(120,.05*f.target));
+      byId('phase').textContent=dirty?'手动调速 · 待应用':synced?'手动调速 · 已达目标':'手动调速 · 等待响应';
+    }
     byId('apply').disabled = !canControl() || locked() || invalid;
     byId('apply').textContent = ({
       authorizing:'等待授权…', starting:'正在调节…', ending:'正在恢复…', active:'更新转速'
@@ -153,7 +159,8 @@
       r.rpm.textContent=f.rpm<0?'—':f.rpm;
       r.gauge.setAttribute('aria-label',r.name+(f.rpm<0?'暂无数据':('实测 '+f.rpm+' RPM')));
       const t=f.max>0 ? clamp(f.rpm/f.max,0,1) : 0;
-      r.live.setAttribute('d',t>0?arc(t):'');
+      r.live.style.strokeDasharray=(100*t)+' 100';
+      r.live.style.visibility=t>0?'visible':'hidden';
       const p=point(clamp(targets[i]/Math.max(1,f.max),0,1));
       r.pointer.setAttribute('cx',p[0]);r.pointer.setAttribute('cy',p[1]);
       r.pointer.style.display=safeFan(f)&&(!byId('adjust').hidden)?'':'none';
@@ -223,7 +230,7 @@
       (snap.eligible!=='ok' && snap.phase==='auto'?snap.eligible:snap.issue);
     let msg=messages[issue] || '';
     const hasRange=snap.fans.every(safeFan);
-    const showControl=hasRange && !['readOnly','inUse','offline'].includes(snap.eligible) || active() || locked();
+    const showControl=(hasRange && !['readOnly','inUse','offline'].includes(snap.eligible)) || active() || locked();
     byId('adjust').hidden=!showControl;
     byId('actions').hidden=(!n && !active() && !locked()) || !showControl;
     byId('link').hidden=n<2;
@@ -276,6 +283,5 @@
   });
   document.addEventListener('contextmenu',e=>e.preventDefault());
   window.kazeRender=render;
-  window.kazeOpenSettings=()=>showSettings(true);
   send('ready');
 })();

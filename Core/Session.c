@@ -131,7 +131,7 @@ KzError kz_serve(KzService service) {
     }
 
     reply(&link,KZ_ENDING,link.reason,0);
-    for (unsigned tries=0; kz_claimed(&c) && tries<40; ++tries) {
+    for (unsigned tries=0; kz_claimed(&c) && tries<5; ++tries) {
         if (kz_restore(&c)) break;
         pause_control(&link,200,true);
     }

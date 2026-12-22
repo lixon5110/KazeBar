@@ -57,7 +57,7 @@ static bool allowed(uint32_t key, const KzValue *v) {
         case ('M'<<8)|'d':
         case ('m'<<8)|'d':
             return (v->type==KZ_U8 || v->type==KZ_FLAG) && v->size==1 &&
-                (v->bytes[0]==0 || v->bytes[0]==1 || v->bytes[0]==3);
+                v->bytes[0]<=1;
         default: return false;
     }
 }

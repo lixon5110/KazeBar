@@ -6,6 +6,11 @@
 #include <time.h>
 #include <unistd.h>
 
+static bool delay(void *ctx,unsigned ms,bool restoring) {
+    if (ms) usleep(ms*1000);
+    return pause_fake(ctx,ms,restoring);
+}
+
 static uint64_t ticks(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC,&now);
@@ -21,13 +26,20 @@ int main(int argc,const char **argv) {
     CHECK(fd>=0);
     Fake hw;
     volatile sig_atomic_t stop=0;
+#ifdef __x86_64__
+    KzControl device=fake_open(&hw,false,2);
+#else
     KzControl device=fake_open(&hw,true,2);
+#endif
+    device.bus.delay=delay;
     hw.mirror=true;
     put(&hw,kz_fan_key(1,'M','x'),real(6450));
     KzError reason=kz_serve((KzService){fd,device.bus,ticks,&stop});
-    CHECK(!look(&hw,KZ_TEST)->bytes[0]);
-    CHECK(!look(&hw,kz_fan_key(0,'m','d'))->bytes[0]);
-    CHECK(!look(&hw,kz_fan_key(1,'m','d'))->bytes[0]);
+    if (device.bus.appleSilicon) CHECK(!look(&hw,KZ_TEST)->bytes[0]);
+    else CHECK(!look(&hw,KZ_MASK)->bytes[1]);
+    char mode=device.bus.appleSilicon?'m':'M';
+    CHECK(!look(&hw,kz_fan_key(0,mode,'d'))->bytes[0]);
+    CHECK(!look(&hw,kz_fan_key(1,mode,'d'))->bytes[0]);
     close(fd);
     return reason==KZ_OK ? 0 : 2;
 }

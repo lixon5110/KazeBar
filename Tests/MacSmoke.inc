@@ -105,7 +105,15 @@
             if (_phase==Idle && _peer<0 && !_activity && _issue==KZ_SLEEP) {
                 [self didWake:nil];
                 puts("PASS native round trip: simulated sleep and fresh monitoring after wake");
-                exit(0);
+                [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 6:
+            if (_phase==Active) {
+                quitUnderTest=YES;
+                [_web evaluateJavaScript:@"document.getElementById('quit').click()" completionHandler:nil];
+                return;
             }
             break;
     }

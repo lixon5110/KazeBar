@@ -6,9 +6,12 @@
 #include <string.h>
 #include <math.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %s:%d  %s\n",__FILE__,__LINE__,#x); abort(); } } while(0)
+#ifndef KZ_FAKE_CAPACITY
+#define KZ_FAKE_CAPACITY 128
+#endif
 typedef struct { uint32_t key; KzValue value; } Entry;
 typedef struct {
-    Entry keys[128];
+    Entry keys[KZ_FAKE_CAPACITY];
     int count, pressure, writes, readCount, delayTotal;
     bool requireTest, cancel, hotDuringRequest, failRestore, shadow, mirror;
     uint32_t deny, missing, ioError, altered;
@@ -35,7 +38,7 @@ static inline KzValue *look(Fake *m, uint32_t key) {
 static inline void put(Fake *m,uint32_t key,KzValue v) {
     KzValue *old = look(m,key);
     if (old) { *old=v; return; }
-    CHECK(m->count<128);
+    CHECK(m->count<KZ_FAKE_CAPACITY);
     m->keys[m->count++] = (Entry){key,v};
 }
 static inline KzIO read_fake(void *ctx, uint32_t key, KzValue *v) {

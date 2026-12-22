@@ -67,9 +67,9 @@ static int hottest(const KzBus *b) {
     static const char keys[][5] = {
         "TC0P","TC0D","TC0E","TC0F","TC0H","TCXC","TCGC","TCMz","TG0D","TG0P",
         "TG1D","TC1C","TC2C","Tp01","Tp05","Tp09","Tp0D","Tp0H","Tp0L","Tp0P",
-        "Tp0T","Tp0X","Tp0b","Tp0f","Tp0j","Tp0n","Tp0r","Tp0v","Tp0z",
+        "Tp0E","Tp0T","Tp0X","Tp3P","Tp0b","Tp0f","Tp0j","Tp0n","Tp0r","Tp0v","Tp0z",
         "Tp0g","Tp0h","Tp1V","Tp1Y","Tp1b","Tp1e","Tp1h","Tp1k","Tp1n","Tp1q",
-        "Te05","Te0L","Te0P","Te0S","Te09","Te0D","Tg05","Tg0D","Tg0L","Tg0T"
+        "Te05","Te0L","Te0P","Te0S","Te09","Te0D","Tg05","Tg0D","Tg0L","Tg0T","Tg0P"
     };
     int max = -1;
     for (size_t i=0; i<sizeof(keys)/sizeof(*keys); ++i) {
@@ -192,7 +192,7 @@ static bool set_mask(const KzBus *b, uint16_t bits, bool enabled) {
     if (get_mask(b,&v) != KZ_FOUND) return false;
     uint16_t now = (uint16_t)be16(&v);
     uint16_t next = enabled ? (now | bits) : (now & ~bits);
-    if (next == now) return true;
+    if (next == now && enabled) return true;
     v.bytes[0] = (uint8_t)(next >> 8);
     v.bytes[1] = (uint8_t)next;
     return b->write(b->ctx,KZ_MASK,&v);
@@ -202,37 +202,56 @@ bool kz_claimed(const KzControl *c) {
     return c->touched || c->maskBits || c->touchedTest;
 }
 
-bool kz_restore(KzControl *c) {
-    const KzBus *b = &c->bus;
-    c->active = false;
-    // Record intent *before* each write: a failed transport may still have
-    // changed firmware. Never write a fan's target to zero to release it.
-    for (int i=0; i<c->initial.count; ++i) {
-        const KzFan *f = &c->initial.fans[i];
-        if (!(c->touched & (1u << i)) || !f->modeKey) continue;
-        if (!automatic(read_mode(b,f->modeKey))) {
-            if (!write_mode(b,f->modeKey,f->modeValue,f->mode) && f->mode != 0)
-                write_mode(b,f->modeKey,f->modeValue,0);
-        }
-    }
-    if (c->maskBits) set_mask(b,c->maskBits,false);
-    if (c->touchedTest && read_mode(b,KZ_TEST) != 0)
-        write_mode(b,KZ_TEST,c->initial.testValue,0);
-
-    // Read every affected mode again after changing the global switches.
+static bool released(const KzControl *c) {
+    const KzBus *b=&c->bus;
     if (c->touchedTest && read_mode(b,KZ_TEST) != 0) return false;
     if (c->maskBits) {
         KzValue v;
-        if (get_mask(b,&v) != KZ_FOUND || (be16(&v) & c->maskBits)) return false;
+        if (get_mask(b,&v)!=KZ_FOUND || (be16(&v)&c->maskBits)) return false;
     }
-    for (int i=0; i<c->initial.count; ++i) {
-        const KzFan *f = &c->initial.fans[i];
-        if ((c->touched & (1u << i)) && f->modeKey && !automatic(read_mode(b,f->modeKey)))
+    for (int i=0;i<c->initial.count;++i) {
+        const KzFan *f=&c->initial.fans[i];
+        if ((c->touched & (1u<<i)) && f->modeKey && !automatic(read_mode(b,f->modeKey)))
             return false;
     }
-    c->touched = c->maskBits = 0;
-    c->touchedTest = false;
     return true;
+}
+
+bool kz_restore(KzControl *c) {
+    const KzBus *b=&c->bus;
+    c->active=false;
+    if (!kz_claimed(c)) return true;
+    // A cancelled or failed write can still be in the firmware queue.
+    // Explicitly request automatic even when a first read still says auto.
+    // 3 is a system-reported state, not a mode the app should force.
+    for (int i=0;i<c->initial.count;++i) {
+        const KzFan *f=&c->initial.fans[i];
+        if ((c->touched & (1u<<i)) && f->modeKey)
+            write_mode(b,f->modeKey,f->modeValue,0);
+    }
+    if (c->maskBits) set_mask(b,c->maskBits,false);
+    if (c->touchedTest) write_mode(b,KZ_TEST,c->initial.testValue,0);
+    // Require stable readback after the normal SMC propagation delay.
+    bool previous=false;
+    for (unsigned poll=1;poll<=9;++poll) {
+        b->delay(b->ctx,200,true);
+        bool clear=released(c);
+        if (poll>=9 && clear && previous) {
+            c->touched=c->maskBits=0;
+            c->touchedTest=false;
+            return true;
+        }
+        previous=clear;
+    }
+    return false; // Caller retries while keeping ownership information.
+}
+
+static KzError settle(KzControl *c, unsigned ms) {
+    const KzBus *b=&c->bus;
+    if (!b->delay(b->ctx,ms,false)) return KZ_CANCELLED;
+    int temp=hottest(b);
+    if (c->initial.hottest>=0 && temp<0) return KZ_SENSOR;
+    return heat(b->thermal(b->ctx),temp);
 }
 
 static KzError enter_mode(KzControl *c, int i) {
@@ -248,20 +267,25 @@ static KzError enter_mode(KzControl *c, int i) {
             // Some Apple Silicon firmware requires the shared fan-test flag.
             // Try the direct route first and never adopt another app's flag.
             if (!c->touchedTest) {
-                if (read_mode(b,KZ_TEST) != 0) return KZ_IN_USE;
-                c->touchedTest = true;
-                for (int attempt=0; attempt<20; ++attempt) {
-                    if (write_mode(b,KZ_TEST,c->initial.testValue,1) && read_mode(b,KZ_TEST)==1) break;
-                    if (!b->delay(b->ctx,50,false)) return KZ_CANCELLED;
+                // The global test switch can suspend system thermal control.
+                // Do not use it without a direct temperature channel.
+                if (c->initial.hottest<0) return KZ_SENSOR;
+                if (read_mode(b,KZ_TEST)!=0) return KZ_IN_USE;
+                c->touchedTest=true;
+                bool accepted=false;
+                for (int attempt=0;attempt<15;++attempt) {
+                    if (!accepted) accepted=write_mode(b,KZ_TEST,c->initial.testValue,1);
+                    if (read_mode(b,KZ_TEST)==1) break;
+                    KzError err=settle(c,100);
+                    if (err) return err;
                 }
-                if (read_mode(b,KZ_TEST) != 1) return KZ_WRITE;
+                if (read_mode(b,KZ_TEST)!=1) return KZ_WRITE;
             }
             for (int attempt=0; attempt<80 && !success; ++attempt) {
-                if (!b->delay(b->ctx,100,false)) return KZ_CANCELLED;
-                if (attempt % 10 == 0) {
-                    KzError temp = heat(b->thermal(b->ctx),hottest(b));
+                if (attempt%5==0) {
+                    KzError temp=settle(c,100);
                     if (temp) return temp;
-                }
+                } else if (!b->delay(b->ctx,100,false)) return KZ_CANCELLED;
                 success = write_mode(b,f->modeKey,f->modeValue,1);
             }
         }
@@ -278,15 +302,26 @@ static KzError target(KzControl *c, int fan, int goal) {
     const KzBus *b = &c->bus;
     KzValue v = c->initial.fans[fan].targetValue;
     if (!kz_encode_rpm(&v,goal)) return KZ_INVALID;
-    bool ack = false;
-    for (int i=0; i<8; ++i) {
-        if (i && !b->delay(b->ctx,50,false)) return KZ_CANCELLED;
-        if (!b->write(b->ctx,kz_fan_key(fan,'T','g'),&v)) continue;
-        ack = true;
-        int actual = speed(b,fan,'T','g',NULL);
-        if (actual >= goal-2 && actual <= goal+2) return KZ_OK;
+    // A successful write may take a second to become visible (e.g. M4 mini).
+    // Never restart that interval by repeatedly writing an acknowledged target.
+    bool ack=false;
+    for (int i=0;i<16 && !ack;++i) {
+        if (i) {
+            KzError err=settle(c,100);
+            if (err) return err;
+        }
+        ack=b->write(b->ctx,kz_fan_key(fan,'T','g'),&v);
     }
-    return ack ? KZ_VERIFY : KZ_WRITE;
+    if (!ack) return KZ_WRITE;
+    for (int i=0;i<=15;++i) {
+        int actual=speed(b,fan,'T','g',NULL);
+        if (actual>=goal-2 && actual<=goal+2) return KZ_OK;
+        if (i<15) {
+            KzError err=settle(c,100);
+            if (err) return err;
+        }
+    }
+    return KZ_VERIFY;
 }
 
 KzError kz_check(const KzControl *c, bool checkActual) {
@@ -334,6 +369,10 @@ KzError kz_set(KzControl *c, const int *rpm, int n) {
         memcpy(c->goals,rpm,(size_t)n*sizeof(*rpm));
         c->active = true;
         err = kz_check(c,false);
+        for (int attempt=0; err==KZ_VERIFY && attempt<15; ++attempt) {
+            err=settle(c,100);
+            if (!err) err=kz_check(c,false);
+        }
     }
     if (err && kz_claimed(c) && !kz_restore(c)) return KZ_RESTORE;
     return err;
