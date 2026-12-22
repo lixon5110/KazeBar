@@ -23,6 +23,7 @@
     cancelled: '已取消操作，未继续手动调速。',
     sleep: '睡眠前已停止手动调速。',
     unauthorized: '没有完成管理员授权，风扇设置未更改。',
+    integrity: '调速助手缺失或校验失败。请从发布页重新下载并安装 KazeBar。',
     sensor: '监测数据缺失，已停止手动调速。请重新检测。'
   };
   const clamp = (v,a,b) => Math.max(a, Math.min(b,v));

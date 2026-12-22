@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
 #import <dispatch/dispatch.h>
@@ -28,6 +29,30 @@ static NSString *const PrefLink=@"linkFans";
 static NSString *const PrefDuration=@"seconds";
 static const CGFloat panelWidth=360, panelHeight=526;
 static NSString *statusName(KzError error) { return [NSString stringWithUTF8String:kz_error_key(error)]; }
+
+static NSString *guardPath(void) {
+#ifdef KAZE_SMOKE
+    NSString *base=[NSProcessInfo.processInfo.environment[@"KAZE_SCREEN_DIR"] stringByDeletingLastPathComponent];
+    return [base stringByAppendingPathComponent:@"Test Helper's Guard"];
+#else
+    return [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/MacOS/KazeGuard"];
+#endif
+}
+
+// Check before even showing the system authorization dialog. LaunchGuard
+// repeats the check on a private copy after the dialog has been dismissed.
+static BOOL helperIntact(NSString *path) {
+    NSFileManager *fs=NSFileManager.defaultManager;
+    NSDictionary *attrs=[fs attributesOfItemAtPath:path error:NULL];
+    if (![attrs.fileType isEqualToString:NSFileTypeRegular] || ![fs isExecutableFileAtPath:path] ||
+        !attrs.fileSize || attrs.fileSize>8*1024*1024) return NO;
+    NSData *data=[NSData dataWithContentsOfFile:path];
+    if (data.length!=attrs.fileSize) return NO;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    _Static_assert(sizeof(kz_guard_digest)==sizeof(digest),"wrong helper checksum size");
+    CC_SHA256(data.bytes,(CC_LONG)data.length,digest);
+    return memcmp(kz_guard_digest,digest,sizeof(digest))==0;
+}
 
 // One process for the GUI, with the same native menu item in light and dark mode.
 static NSImage *menuIcon(void) {
@@ -297,7 +322,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
         [fans addObject:@{@"rpm":@(fan->rpm),@"min":@(fan->minimum),@"max":@(fan->maximum),@"target":@(goal)}];
     }
     NSArray *phases=@[@"auto",@"authorizing",@"starting",@"active",@"ending"];
-    NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"dev";
+    NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: KZ_VERSION;
     NSDictionary *model=@{
         @"fans":fans,@"phase":phases[_phase],@"remaining":@(_remaining),
         @"temp":@(_snapshot.hottest),@"thermal":@(_snapshot.thermal),
@@ -371,6 +396,8 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
     [self render];[self refreshStatus];
 }
 - (void)requestControl {
+    NSString *helper=guardPath();
+    if (!helperIntact(helper)) { [self report:KZ_INTEGRITY];return; }
     if (![NSFileManager.defaultManager isExecutableFileAtPath:@"/usr/bin/osascript"] || !kz_listen(&_listener)) {
         [self report:KZ_UNAUTHORIZED];return;
     }
@@ -381,28 +408,27 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
         "set channelPath to quoted form of (item 2 of argv)\n"
         "set ownerID to quoted form of (item 3 of argv)\n"
         "set clientID to quoted form of (item 4 of argv)\n"
-        "set cmd to toolPath & \" \" & channelPath & \" \" & ownerID & \" \" & clientID\n"
+        "set verifyScript to quoted form of (item 5 of argv)\n"
+        "set expectedHash to quoted form of (item 6 of argv)\n"
+        "set cmd to \"/usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c \" & verifyScript & \" KazeBar \" & toolPath & \" \" & channelPath & \" \" & ownerID & \" \" & clientID & \" \" & expectedHash\n"
         "with timeout of 86400 seconds\n"
         "do shell script cmd with administrator privileges\n"
         "end timeout\nend run";
 #ifdef KAZE_SMOKE
     // Test the exact argv quoting and socket handshake without elevating.
     NSString *base=[NSProcessInfo.processInfo.environment[@"KAZE_SCREEN_DIR"] stringByDeletingLastPathComponent];
-    NSString *helper=[base stringByAppendingPathComponent:@"Test Helper's Guard"];
     [script writeToFile:[base stringByAppendingPathComponent:@"auth.applescript"]
              atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     script=[script stringByReplacingOccurrencesOfString:@" with administrator privileges" withString:@""];
     if ([script containsString:@"administrator"]) exit(10);
-#else
-    NSString *helper=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/MacOS/KazeGuard"];
 #endif
-    if (![NSFileManager.defaultManager isExecutableFileAtPath:helper]) {
-        kz_unlisten(&_listener);[self report:KZ_UNAUTHORIZED];return;
-    }
+    NSString *launch=[[NSString alloc] initWithBytes:kz_launch length:sizeof(kz_launch) encoding:NSUTF8StringEncoding];
+    NSMutableString *pin=[NSMutableString stringWithCapacity:64];
+    for (size_t i=0;i<sizeof(kz_guard_digest);++i) [pin appendFormat:@"%02x",(unsigned)kz_guard_digest[i]];
     _launcher=[[NSTask alloc] init];
     _launcher.executableURL=[NSURL fileURLWithPath:@"/usr/bin/osascript"];
     _launcher.arguments=@[@"-e",script,helper,[NSString stringWithUTF8String:_listener.path],
-                          [NSString stringWithFormat:@"%u",getuid()],[NSString stringWithFormat:@"%d",getpid()]];
+                          [NSString stringWithFormat:@"%u",getuid()],[NSString stringWithFormat:@"%d",getpid()],launch,pin];
     _launcher.standardOutput=NSFileHandle.fileHandleWithNullDevice;
 #ifndef KAZE_SMOKE
     _launcher.standardError=NSFileHandle.fileHandleWithNullDevice;
@@ -548,6 +574,8 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
 
 // Diagnostic mode is read-only and never asks for authentication.
 static int diagnose(void) {
+    if (!helperIntact(guardPath())) { puts("Bundled helper integrity check failed"); return 3; }
+    puts("Bundled helper integrity OK");
     KzHardware hw={0};
     if (!kz_connect(&hw)) { puts("AppleSMC unavailable");return 2; }
     KzBus bus=kz_bus(&hw);

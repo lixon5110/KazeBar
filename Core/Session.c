@@ -107,14 +107,26 @@ KzError kz_serve(KzService service) {
         if (ready && receive(&link)) {
             KzRequest req=link.command;
             uint64_t now=service.clockMillis();
-            if (c.active && now-lastApply<300) { halt(&link,KZ_INVALID); break; }
             if (!reply(&link,KZ_STARTING,KZ_OK,0)) { halt(&link,KZ_DISCONNECTED); break; }
+            bool rearm=!c.active;
+            if (c.active) {
+                // A second click can legitimately arrive just after confirmation.
+                // Pace the write, still honouring cancellation and the deadline.
+                if (now-lastApply<300 &&
+                    !pause_control(&link,(unsigned)(300-(now-lastApply)),false)) break;
+                KzError previous=kz_check(&c,true);
+                rearm=previous==KZ_OK;
+                // Changing the goal repeatedly must not hide a stopped fan.
+                if (previous && (previous!=KZ_STALLED || service.clockMillis()>=settle)) {
+                    halt(&link,previous); break;
+                }
+            }
             KzError reason=kz_set(&c,req.rpm,(int)req.count);
             if (link.stopping) break;
             if (reason) { halt(&link,reason); break; }
             lastApply=service.clockMillis();
             link.expires=lastApply+(uint64_t)req.seconds*1000;
-            settle=lastApply+KZ_SETTLE_MS;
+            if (rearm) settle=lastApply+KZ_SETTLE_MS;
             nextCheck=lastApply+1000;
             if (!reply(&link,KZ_ACTIVE,KZ_OK,req.seconds)) { halt(&link,KZ_DISCONNECTED); break; }
         }

@@ -2,7 +2,8 @@
 - (void)smokeFixtures:(int)n {
     _snapshot=(KzSnapshot){.count=n,.hottest=46,.thermal=0,.status=n?KZ_OK:KZ_FANLESS};
     for (int i=0;i<n;i++) {
-        _snapshot.fans[i]=(KzFan){.rpm=2340+i*340,.minimum=1200+i*100,.maximum=6100+i*350,.target=3100+i*200};
+        int actual=_phase==Active?3086+i*209:2340+i*340;
+        _snapshot.fans[i]=(KzFan){.rpm=actual,.minimum=1200+i*100,.maximum=6100+i*350,.target=i?3297:3100};
     }
     [self refreshStatus];[self render];
 }
@@ -54,13 +55,15 @@
             NSLog(@"Stage %@ -> %@, error %@",names[index],v,err);
             if (err || v.count!=6 || [v[0] intValue]!=fans || [v[1] intValue]>1 ||
                 [v[2] intValue]>1 || [v[3] intValue]<20 || [v[4] boolValue]!=dark || [v[5] boolValue]!=(index==4)) exit(7);
-            [self->_web takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image,NSError *error) {
+            WKSnapshotConfiguration *snapshot=[WKSnapshotConfiguration new];
+            snapshot.snapshotWidth=@(panelWidth*2);
+            [self->_web takeSnapshotWithConfiguration:snapshot completionHandler:^(NSImage *image,NSError *error) {
                 if (!image || error) { NSLog(@"WebKit snapshot failed: %@",error);exit(8); }
                 NSString *dir=NSProcessInfo.processInfo.environment[@"KAZE_SCREEN_DIR"];
                 NSString *file=[dir stringByAppendingPathComponent:[names[index] stringByAppendingString:@".png"]];
                 NSBitmapImageRep *bitmap=[NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
                 NSData *png=[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-                if (png.length<3000 || ![png writeToFile:file atomically:YES]) exit(9);
+                if (bitmap.pixelsWide<720 || png.length<3000 || ![png writeToFile:file atomically:YES]) exit(9);
                 [self smokeStage:index+1];
             }];
         }];

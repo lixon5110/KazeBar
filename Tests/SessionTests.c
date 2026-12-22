@@ -99,6 +99,30 @@ int main(void) {
         expect(&h,KZ_STARTING); CHECK(expect(&h,KZ_ACTIVE).secondsLeft==900);
         action(&h,KZ_STOP); end(&h,KZ_OK);
 
+        start(&h,arm,n,true); apply(&h,n);
+        // Confirmed commands may be followed by rapid edits. Delay the write
+        // instead of ending a perfectly healthy session.
+        for (int i=0;i<6;i++) {
+            atomic_fetch_add(&now,100);
+            update.rpm[0]+=50;
+            CHECK(kz_send(h.client,&update,sizeof(update)));
+            expect(&h,KZ_STARTING);
+            CHECK(expect(&h,KZ_ACTIVE).secondsLeft==900);
+        }
+        action(&h,KZ_STOP); end(&h,KZ_OK);
+        CHECK(h.fake.delayTotal==6*200+1800);
+
+        start(&h,arm,n,false); apply(&h,n);
+        // A stalled fan cannot be hidden by continually moving its target.
+        for (int i=0;i<30;i++) {
+            atomic_fetch_add(&now,500);
+            update.rpm[0]+=10;
+            CHECK(kz_send(h.client,&update,sizeof(update)));
+            expect(&h,KZ_STARTING);
+            if (i<29) expect(&h,KZ_ACTIVE);
+        }
+        end(&h,KZ_STALLED);
+
         start(&h,arm,n,true); apply(&h,n); close(h.client); h.client=-1;
         finished(&h,KZ_DISCONNECTED);
 
@@ -133,5 +157,5 @@ int main(void) {
         CHECK(!h.fake.writes);
         start(&h,arm,n,true); action(&h,KZ_STOP); end(&h,KZ_OK); CHECK(!h.fake.writes);
     }
-    puts("PASS IPC: 36 one/two-fan sessions, update, stop, timeout, disconnect, stall, expiry, malformed input");
+    puts("PASS IPC: 44 one/two-fan sessions, rapid edits, stop, timeout, disconnect, stall, expiry, malformed input");
 }

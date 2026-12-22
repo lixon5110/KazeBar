@@ -64,7 +64,7 @@ def test(browser, name):
                     assert get('#quit').is_visible()
                     visible_ok((scheme,n,phase));cases+=1
                 for issue in ['offline','inUse','hot','readOnly','invalid','stalled','disconnected','unauthorized',
-                              'cancelled','sensor','restore','write','verify','unconfirmed','sleep','expired']:
+                              'cancelled','sensor','restore','write','verify','unconfirmed','sleep','expired','integrity']:
                     guard=issue in {'inUse','readOnly','hot','offline'}
                     show(n,eligible=issue if guard else 'ok',issue=issue)
                     assert get('#notice').is_visible(), issue

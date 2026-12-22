@@ -10,7 +10,6 @@ root="$PWD/.build/$arch"
 app="$root/KazeBar.app"
 bin="$app/Contents/MacOS"
 mkdir -p "$bin" "$app/Contents/Resources"
-python3 Tools/payload.py "$root/PanelPayload.h"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/KazeBar.icns "$app/Contents/Resources/"
 flags=(-arch "$arch" -mmacosx-version-min=13.0 -fobjc-arc -fblocks -std=gnu11 -O2
@@ -19,9 +18,11 @@ common=(Native/Hardware.m Native/Channel.c Core/Fan.c Core/Session.c Core/SMC.c
         -framework IOKit -framework Foundation)
 gui=(Native/App.m -framework Cocoa -framework QuartzCore -framework WebKit)
 xcrun clang "${flags[@]}" -DKAZE_GUARD Native/Guard.m "${common[@]}" -o "$bin/KazeGuard"
-xcrun clang "${flags[@]}" "${gui[@]}" "${common[@]}" -o "$bin/KazeBar"
-chmod 755 "$bin/KazeBar" "$bin/KazeGuard"
+chmod 755 "$bin/KazeGuard"
 codesign --force --sign - --timestamp=none --identifier io.github.lixon5110.KazeBar.guard "$bin/KazeGuard"
+python3 Tools/payload.py "$root/PanelPayload.h" "$bin/KazeGuard"
+xcrun clang "${flags[@]}" "${gui[@]}" "${common[@]}" -o "$bin/KazeBar"
+chmod 755 "$bin/KazeBar"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 plutil -lint "$app/Contents/Info.plist"
@@ -31,11 +32,13 @@ for exe in "$bin/KazeBar" "$bin/KazeGuard"; do
 done
 if [[ "${KAZE_TEST_GUI:-0}" == 1 ]]; then
     test "$arch" = "$(uname -m)"
-    mkdir -p "$root/screens"
-    xcrun clang "${flags[@]}" -DKAZE_SMOKE "${gui[@]}" "${common[@]}" -o "$root/TestPanel"
-    codesign --force --sign - --timestamp=none "$root/TestPanel"
+    mkdir -p "$root/screens" "$root/tests"
+    bash Tests/GuardIntegrity.sh
     xcrun clang "${flags[@]}" -DKAZE_GUARD Tests/MacGuard.c Native/Channel.c Core/Fan.c Core/Session.c -o "$root/Test Helper's Guard"
     codesign --force --sign - --timestamp=none "$root/Test Helper's Guard"
+    python3 Tools/payload.py "$root/tests/PanelPayload.h" "$root/Test Helper's Guard"
+    xcrun clang -I "$root/tests" "${flags[@]}" -DKAZE_SMOKE "${gui[@]}" "${common[@]}" -o "$root/TestPanel"
+    codesign --force --sign - --timestamp=none "$root/TestPanel"
     KAZE_SCREEN_DIR="$root/screens" python3 -c 'import subprocess,sys;subprocess.run([sys.argv[1]],timeout=60,check=True)' "$root/TestPanel"
     osacompile -o "$root/checked.scpt" "$root/auth.applescript"
     "$bin/KazeBar" --diagnose || test "$?" -eq 2
