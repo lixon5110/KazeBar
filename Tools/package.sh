@@ -20,6 +20,7 @@ test "$(readlink "$mount/Applications")" = '/Applications'
 test -s "$mount/.DS_Store"
 test -x "$mount/KazeBar.app/Contents/MacOS/KazeGuard"
 codesign --verify --deep --strict --verbose=2 "$mount/KazeBar.app"
+python3 Tests/BundleTests.py "$mount/KazeBar.app"
 for exe in KazeBar KazeGuard; do
     file "$mount/KazeBar.app/Contents/MacOS/$exe"
     test "$(lipo -archs "$mount/KazeBar.app/Contents/MacOS/$exe")" = "$arch"

@@ -4,6 +4,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      apple_runner:
+        description: Apple Silicon system version
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
 permissions:
   contents: read
 jobs:
@@ -13,7 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, runner: macos-26 }
+          - arch: arm64
+            runner: ${{ inputs.apple_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
           - { arch: x86_64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
