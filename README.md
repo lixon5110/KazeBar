@@ -1,28 +1,29 @@
 <p align="center"><img src="docs/icon.png" width="88" alt="KazeBar 四叶风扇图标"></p>
 <h1 align="center">KazeBar · 风栖</h1>
-<p align="center">在 Mac 菜单栏查看风扇转速，单独调节或让两只风扇联动。</p>
+<p align="center">在 Mac 菜单栏查看风扇转速，手动调节或按温度和应用自动提速。</p>
 
 ## 下载
 
-**macOS 13 或更高版本** · [0.1.0 Beta 1 发布说明](https://github.com/lixon5110/KazeBar/releases/tag/v0.1.0-beta.1) · [SHA-256 校验值](https://github.com/lixon5110/KazeBar/releases/download/v0.1.0-beta.1/SHA256SUMS.txt)
+**macOS 13 或更高版本** · [0.2.0 Beta 1 发布说明](https://github.com/lixon5110/KazeBar/releases/tag/v0.2.0-beta.1) · [SHA-256 校验值](https://github.com/lixon5110/KazeBar/releases/download/v0.2.0-beta.1/SHA256SUMS.txt)
 
 打开屏幕左上角的 ** → 关于本机**，按下表选一个 DMG。
 
 | 关于本机 | 安装包 |
 | --- | --- |
-| **芯片** 为 Apple M 系列 | [下载 Apple 芯片版 · ARM64](https://github.com/lixon5110/KazeBar/releases/download/v0.1.0-beta.1/KazeBar-0.1.0-Apple-Silicon-arm64.dmg) |
-| **处理器** 为 Intel | [下载 Intel 版 · x86_64](https://github.com/lixon5110/KazeBar/releases/download/v0.1.0-beta.1/KazeBar-0.1.0-Intel-x86_64.dmg) |
+| **芯片** 为 Apple M 系列 | [下载 Apple 芯片版 · ARM64](https://github.com/lixon5110/KazeBar/releases/download/v0.2.0-beta.1/KazeBar-0.2.0-Apple-Silicon-arm64.dmg) |
+| **处理器** 为 Intel | [下载 Intel 版 · x86_64](https://github.com/lixon5110/KazeBar/releases/download/v0.2.0-beta.1/KazeBar-0.2.0-Intel-x86_64.dmg) |
 
 > 这是公开测试版。两版均已在 macOS 上构建并从 DMG 启动，调速与恢复使用模拟控制器验证，尚未实测物理风扇写入。部分机型或系统只允许查看转速。没有内置风扇的 Mac（如搭载 Apple 芯片的 MacBook Air）无需安装。
 
 ## 软件截图
 
 <p align="center">
-  <a href="docs/single-light.png"><img src="docs/single-light.png" width="252" alt="单风扇浅色面板，实时转速、目标滑杆和数值输入"></a>
-  <a href="docs/dual-dark.png"><img src="docs/dual-dark.png" width="252" alt="双风扇深色面板，联动调整、恢复计时和退出按钮"></a>
-  <a href="docs/settings.png"><img src="docs/settings.png" width="252" alt="设置页面，菜单栏图标、转速显示和自动恢复时间"></a>
+  <a href="docs/single-light.png"><img src="docs/single-light.png" width="187" alt="单风扇浅色面板，实时转速、目标滑杆和数值输入"></a>
+  <a href="docs/dual-dark.png"><img src="docs/dual-dark.png" width="187" alt="双风扇深色面板，联动调整、恢复计时和退出按钮"></a>
+  <a href="docs/settings.png"><img src="docs/settings.png" width="187" alt="设置页面，菜单栏图标、转速显示和自动恢复时间"></a>
+  <a href="docs/rules.png"><img src="docs/rules.png" width="187" alt="智能调速页面，温度曲线和应用全速规则"></a>
 </p>
-<p align="center">单风扇 · 双风扇 · 设置<br><sub>截图来自 macOS 上运行的 KazeBar 测试面板，转速和温度使用模拟数据。点击图片可放大。</sub></p>
+<p align="center">单风扇 · 双风扇 · 设置 · 智能调速<br><sub>截图来自 macOS 上运行的 KazeBar 测试面板，转速和温度使用模拟数据。点击图片可放大。</sub></p>
 
 ## 安装
 
@@ -33,10 +34,10 @@
 <details>
 <summary>如何核对下载的 DMG</summary>
 
-在“终端”中执行以下命令，将对应文件的结果与发布页的 [SHA256SUMS.txt](https://github.com/lixon5110/KazeBar/releases/download/v0.1.0-beta.1/SHA256SUMS.txt) 逐字比对。无需管理员权限。
+在“终端”中执行以下命令，将对应文件的结果与发布页的 [SHA256SUMS.txt](https://github.com/lixon5110/KazeBar/releases/download/v0.2.0-beta.1/SHA256SUMS.txt) 逐字比对。无需管理员权限。
 
 ```sh
-shasum -a 256 ~/Downloads/KazeBar-0.1.0-*.dmg
+shasum -a 256 ~/Downloads/KazeBar-0.2.0-*.dmg
 ```
 
 </details>
@@ -50,9 +51,19 @@ shasum -a 256 ~/Downloads/KazeBar-0.1.0-*.dmg
 - **显示或隐藏**　设置可隐藏菜单栏图标，也可在图标旁显示当前最高转速。隐藏后按 ⌘ 空格搜索 KazeBar，或从“应用程序”重新打开。
 - **退出**　点右下角红色电源按钮，或右键菜单栏图标选择退出。面板打开时也可按 ⌘Q。手动调速中按钮显示“恢复并退出”。卸载前先退出，再把应用移入废纸篓。
 
+## 智能调速
+
+点击面板右上角的曲线图标，在“智能调速”页选择温度曲线或添加应用规则。
+
+- **温度曲线**　在 55 °C 开始提速，在 78 °C 达到每只风扇的最高转速。降温时分步减速，降到 51 °C 后由系统继续调速。
+- **应用全速**　添加剪辑、渲染或游戏应用。任意指定应用在运行时，各风扇以自身最高转速为目标。全部退出后继续按温度曲线调速。温度曲线关闭时则交还系统。
+- **启用时长**　点击“启用智能调速”并通过 macOS 授权。规则会在这次 5、15 或 30 分钟的会话内运行，收起面板也有效。可随时停用。
+
+如果你有带风扇的 Mac，可以用只读脚本记录每只风扇是否实际响应和恢复。 [单风扇和双风扇实机测试说明](docs/hardware-test.md)
+
 ## 权限和安全
 
-查看转速和调整设置无需管理员权限。开始一次手动调速时，macOS 会请求管理员确认。KazeBar 不保存密码，不安装常驻后台服务，不申请辅助功能、录屏或完全磁盘访问权限，也不上传数据。
+查看转速和调整设置无需管理员权限。启动一次手动或智能调速时，macOS 会请求管理员确认。KazeBar 不保存密码，不安装常驻后台服务，不申请辅助功能、录屏或完全磁盘访问权限，也不上传数据。
 
 调速依赖 AppleSMC 的非公开接口。请先退出其他风扇控制软件，避免在高负载下压低转速。检测到温度达到 85 °C、系统热压力过高、监测中断、转速持续偏离目标或系统即将睡眠时，助手会尝试恢复自动调速。**如提示无法确认恢复，请停止高负载任务并重新启动 Mac。**
 
