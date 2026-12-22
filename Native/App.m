@@ -364,9 +364,6 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
     [self render];[self refreshStatus];
 }
 - (void)requestControl {
-#ifdef KAZE_SMOKE
-    exit(10);
-#endif
     if (![NSFileManager.defaultManager isExecutableFileAtPath:@"/usr/bin/osascript"] || !kz_listen(&_listener)) {
         [self report:KZ_UNAUTHORIZED];return;
     }
@@ -381,7 +378,17 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
         "with timeout of 86400 seconds\n"
         "do shell script cmd with administrator privileges\n"
         "end timeout\nend run";
+#ifdef KAZE_SMOKE
+    // Test the exact argv quoting and socket handshake without elevating.
+    NSString *base=[NSProcessInfo.processInfo.environment[@"KAZE_SCREEN_DIR"] stringByDeletingLastPathComponent];
+    NSString *helper=[base stringByAppendingPathComponent:@"Test Helper's Guard"];
+    [script writeToFile:[base stringByAppendingPathComponent:@"auth.applescript"]
+             atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    script=[script stringByReplacingOccurrencesOfString:@" with administrator privileges" withString:@""];
+    if ([script containsString:@"administrator"]) exit(10);
+#else
     NSString *helper=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/MacOS/KazeGuard"];
+#endif
     if (![NSFileManager.defaultManager isExecutableFileAtPath:helper]) {
         kz_unlisten(&_listener);[self report:KZ_UNAUTHORIZED];return;
     }
@@ -390,7 +397,9 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
     _launcher.arguments=@[@"-e",script,helper,[NSString stringWithUTF8String:_listener.path],
                           [NSString stringWithFormat:@"%u",getuid()],[NSString stringWithFormat:@"%d",getpid()]];
     _launcher.standardOutput=NSFileHandle.fileHandleWithNullDevice;
+#ifndef KAZE_SMOKE
     _launcher.standardError=NSFileHandle.fileHandleWithNullDevice;
+#endif
     _launcher.standardInput=NSFileHandle.fileHandleWithNullDevice;
     if (![_launcher launchAndReturnError:NULL]) {
         kz_unlisten(&_listener);_launcher=nil;[self report:KZ_UNAUTHORIZED];return;

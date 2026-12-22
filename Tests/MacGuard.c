@@ -1,0 +1,33 @@
+// Runs in a disposable build directory as the ordinary CI user. No IOKit.
+#include "Channel.h"
+#include "Fake.h"
+#include "Session.h"
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+
+static uint64_t ticks(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC,&now);
+    return (uint64_t)now.tv_sec*1000+(uint64_t)now.tv_nsec/1000000;
+}
+int main(int argc,const char **argv) {
+    CHECK(argc==4 && geteuid()!=0);
+    signal(SIGPIPE,SIG_IGN);
+    uid_t caller=(uid_t)atoi(argv[2]);
+    pid_t gui=(pid_t)atoi(argv[3]);
+    CHECK(caller==getuid());
+    int fd=kz_join_gui(argv[1],caller,gui);
+    CHECK(fd>=0);
+    Fake hw;
+    volatile sig_atomic_t stop=0;
+    KzControl device=fake_open(&hw,true,2);
+    hw.mirror=true;
+    put(&hw,kz_fan_key(1,'M','x'),real(6450));
+    KzError reason=kz_serve((KzService){fd,device.bus,ticks,&stop});
+    CHECK(!look(&hw,KZ_TEST)->bytes[0]);
+    CHECK(!look(&hw,kz_fan_key(0,'m','d'))->bytes[0]);
+    CHECK(!look(&hw,kz_fan_key(1,'m','d'))->bytes[0]);
+    close(fd);
+    return reason==KZ_OK ? 0 : 2;
+}

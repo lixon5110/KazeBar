@@ -34,6 +34,10 @@ if [[ "${KAZE_TEST_GUI:-0}" == 1 ]]; then
     mkdir -p "$root/screens"
     xcrun clang "${flags[@]}" -DKAZE_SMOKE "${gui[@]}" "${common[@]}" -o "$root/TestPanel"
     codesign --force --sign - --timestamp=none "$root/TestPanel"
+    xcrun clang "${flags[@]}" -DKAZE_GUARD Tests/MacGuard.c Native/Channel.c Core/Fan.c Core/Session.c -o "$root/Test Helper's Guard"
+    codesign --force --sign - --timestamp=none "$root/Test Helper's Guard"
     KAZE_SCREEN_DIR="$root/screens" "$root/TestPanel"
+    osacompile -o "$root/checked.scpt" "$root/auth.applescript"
+    "$bin/KazeBar" --diagnose || test "$?" -eq 2
 fi
 printf 'Built %s\n' "$app"

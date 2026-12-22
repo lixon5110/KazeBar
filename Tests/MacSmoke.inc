@@ -31,7 +31,9 @@
         [self configureStatus];
         if (!_item.button || !_item.button.image.template) exit(6);
         puts("PASS AppKit: accessory, close, hide icon, reopen and restore icon");
-        exit(0);
+        [self smokeFixtures:2];
+        [self smokeSession:0];
+        return;
     }
     NSArray *names=@[@"single-light",@"dual-light",@"dual-dark",@"single-dark",@"settings",@"fanless"];
     BOOL dark=index==2 || index==3;
@@ -62,5 +64,52 @@
                 [self smokeStage:index+1];
             }];
         }];
+    });
+}
+
+- (void)smokeSession:(int)stage {
+    static int count=0;
+    if (++count>80 || (_issue!=KZ_OK && _issue!=KZ_SLEEP)) {
+        fprintf(stderr,"Smoke test stopped at stage %d, phase %d, issue %s\n",stage,_phase,kz_error_key(_issue));
+        exit(11);
+    }
+    switch(stage) {
+        case 0:
+            [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
+            stage++;
+            break;
+        case 1:
+            if (_phase==Active && _remaining>0 && kz_millis()-_phaseTime>1000) {
+                [_web evaluateJavaScript:@"(()=>{let v=document.querySelector('.range input');"
+                    "v.value=3900;v.dispatchEvent(new Event('input'));document.getElementById('apply').click()})()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 2:
+            if (_phase==Active && _wanted.rpm[0]==3900 && kz_millis()-_phaseTime>650) {
+                [_web evaluateJavaScript:@"document.getElementById('automatic').click()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 3:
+            if (_phase==Idle && _peer<0 && !_activity) {
+                puts("PASS native round trip: panel, AppleScript, authenticated socket, set, update, restore");
+                [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 4:
+            if (_phase==Active) { [self willSleep:nil];stage++; }
+            break;
+        case 5:
+            if (_phase==Idle && _peer<0 && !_activity && _issue==KZ_SLEEP) {
+                [self didWake:nil];
+                puts("PASS native round trip: simulated sleep and fresh monitoring after wake");
+                exit(0);
+            }
+            break;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        [self smokeSession:stage];
     });
 }

@@ -122,7 +122,7 @@ footer{height:54px;border-top:1px solid var(--rule)}
 #build{font-size:12px;color:var(--quiet)}
 #settings{padding-bottom:14px}
 h2{font-size:12px;font-weight:550;color:var(--dim);margin:5px 0 4px}
-#settings h2:not(:first-child){margin-top:17px;padding-top:13px;border-top:1px solid var(--rule)}
+#settings h2:not(:first-child){margin-top:13px;padding-top:10px;border-top:1px solid var(--rule)}
 .setting{min-height:35px;font-weight:500}
 label.setting{cursor:pointer}
 #rpmSetting.disabled{color:var(--quiet);cursor:default}

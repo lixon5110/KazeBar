@@ -48,7 +48,12 @@ int kz_accept_guard(KzListener *l) {
     if (client<0) return -1;
     uid_t uid;
     gid_t gid;
-    if (getpeereid(client,&uid,&gid) || uid!=0 || fcntl(client,F_SETFD,FD_CLOEXEC)<0) {
+#ifdef KAZE_SMOKE
+    const uid_t expected=getuid();
+#else
+    const uid_t expected=0;
+#endif
+    if (getpeereid(client,&uid,&gid) || uid!=expected || fcntl(client,F_SETFD,FD_CLOEXEC)<0) {
         close(client);
         return -1;
     }
