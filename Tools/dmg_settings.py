@@ -19,5 +19,4 @@ show_toolbar = False
 show_pathbar = False
 show_sidebar = False
 sidebar_width = 0
-hide_extensions = ['KazeBar.app']
 default_view = 'icon-view'

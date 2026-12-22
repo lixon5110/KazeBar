@@ -30,7 +30,7 @@ jobs:
       - name: Run the protocol, safety and session suites
         run: make test
       - name: Build, sign and verify the app
-        run: bash Tools/build.sh ${{ matrix.arch }}
+        run: KAZE_TEST_GUI=1 bash Tools/build.sh ${{ matrix.arch }}
       - name: Create and mount the installer
         run: |
           python3 -m venv .build/packaging

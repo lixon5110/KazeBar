@@ -84,6 +84,9 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
 @end
 
 @implementation KazeApp
+#ifdef KAZE_SMOKE
+#include "../Tests/MacSmoke.inc"
+#endif
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     (void)note;
     _peer=-1;_listener.fd=-1;
@@ -101,6 +104,9 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
     [self showPanel:nil];
     [self scan:YES];
     [self setPolling:NO];
+#ifdef KAZE_SMOKE
+    [self smokeStage:0];
+#endif
 }
 - (void)configureEditMenu {
     NSMenu *bar=[[NSMenu alloc] initWithTitle:@""];
@@ -250,6 +256,9 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { (void)sender;return NO; }
 
 - (void)scan:(BOOL)reopen {
+#ifdef KAZE_SMOKE
+    (void)reopen;return;
+#else
     if (_asleep || _reading || _terminating) return;
     _reading=YES;
     _nextScan=kz_millis()+950;
@@ -270,6 +279,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending } Phase;
             });
         }
     });
+#endif
 }
 
 - (void)render {
@@ -354,6 +364,9 @@ static BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
     [self render];[self refreshStatus];
 }
 - (void)requestControl {
+#ifdef KAZE_SMOKE
+    exit(10);
+#endif
     if (![NSFileManager.defaultManager isExecutableFileAtPath:@"/usr/bin/osascript"] || !kz_listen(&_listener)) {
         [self report:KZ_UNAUTHORIZED];return;
     }
