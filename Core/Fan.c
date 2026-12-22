@@ -258,6 +258,11 @@ static KzError enter_mode(KzControl *c, int i) {
     const KzBus *b = &c->bus;
     const KzFan *f = &c->initial.fans[i];
     uint16_t bit = (uint16_t)(1u << i);
+    if (c->initial.useMask) {
+        KzValue current;
+        if (get_mask(b,&current)!=KZ_FOUND) return KZ_SENSOR;
+        if (be16(&current)&bit) return KZ_IN_USE;
+    }
     if (f->modeKey) {
         if (!automatic(read_mode(b,f->modeKey))) return KZ_IN_USE;
         c->touched |= bit;
@@ -293,7 +298,9 @@ static KzError enter_mode(KzControl *c, int i) {
     }
     if (c->initial.useMask) {
         c->maskBits |= bit;
-        if (!set_mask(b,bit,true)) return KZ_WRITE;
+        // The previous fan's bit may still be queued. Preserve all bits we
+        // claimed as well as unrelated bits from the controller's last read.
+        if (!set_mask(b,c->maskBits,true)) return KZ_WRITE;
     }
     return KZ_OK;
 }

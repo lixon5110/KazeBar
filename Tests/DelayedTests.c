@@ -56,10 +56,26 @@ int main(void) {
         CHECK(kz_set(&c,&goal,1)==KZ_CANCELLED);
         CHECK(d.next==d.last && !kz_claimed(&c));
         CHECK(!look(&d.hw,kz_fan_key(0,'M','d'))->bytes[0]);
+
+        // If fan 1 is already at its chosen speed, no target delay forces
+        // the controller to publish the first mask before fan 2 is enabled.
+        d=(Delayed){.delay=ms};
+        c=fake_open(&d.hw,false,2);
+        put(&d.hw,KZ_MASK,word(0x8000));
+        d.hw.mirror=true;
+        c.bus.ctx=&d;
+        c.bus.write=schedule;
+        c.bus.delay=tick;
+        CHECK(kz_set(&c,(int[]){1400,2500},2)==KZ_OK);
+        CHECK(kz_check(&c,true)==KZ_OK);
+        CHECK(look(&d.hw,KZ_MASK)->bytes[1]==3);
+        CHECK(kz_restore(&c));
+        CHECK(!look(&d.hw,KZ_MASK)->bytes[1] && look(&d.hw,KZ_MASK)->bytes[0]==128);
+        CHECK(d.next==d.last);
     }
     KzControl c=mini(&d,1600);
     CHECK(kz_set(&c,&goal,1)==KZ_VERIFY);
     CHECK(!look(&d.hw,kz_fan_key(0,'M','d'))->bytes[0]);
     CHECK(d.targetWrites==1 && d.next==d.last);
-    puts("PASS delayed SMC: 61 delayed write, cancellation and timeout scenarios");
+    puts("PASS delayed SMC: 91 delayed write, two-fan mask, cancellation and timeout scenarios");
 }
