@@ -9,7 +9,7 @@ on:
         description: Apple Silicon system version
         type: choice
         options: [macos-15, macos-26]
-        default: macos-15
+        default: macos-26
 permissions:
   contents: read
 jobs:
@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: ${{ inputs.apple_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
+            runner: ${{ inputs.apple_runner == 'macos-15' && 'macos-15' || 'macos-26' }}
           - { arch: x86_64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15

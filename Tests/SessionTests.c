@@ -9,6 +9,7 @@
 
 static _Atomic uint64_t now;
 static _Atomic int sensor, stuckFan;
+static _Atomic int reported[2];
 static _Atomic bool blockRelease, nearMax;
 static bool write_control(void *ctx,uint32_t key,const KzValue *value) {
     if (atomic_load(&blockRelease) && (key==KZ_MASK || (key & 255)=='d')) return false;
@@ -16,6 +17,11 @@ static bool write_control(void *ctx,uint32_t key,const KzValue *value) {
 }
 static uint64_t clock_millis(void) { return atomic_load(&now); }
 static KzIO read_temperature(void *ctx,uint32_t key,KzValue *value) {
+    for (int fan=0;fan<2;fan++) {
+        if (key==kz_fan_key(fan,'A','c') && atomic_load(&reported[fan])>=0) {
+            *value=real((float)atomic_load(&reported[fan]));return KZ_FOUND;
+        }
+    }
     if (atomic_load(&nearMax) && key==kz_fan_key(0,'A','c')) {
         *value=real(5900); return KZ_FOUND;
     }
@@ -56,6 +62,7 @@ static void start(Harness *h, bool arm, int n, bool mirror) {
     atomic_store(&now,10000);
     atomic_store(&sensor,48);
     atomic_store(&stuckFan,-1);
+    atomic_store(&reported[0],-1); atomic_store(&reported[1],-1);
     atomic_store(&nearMax,false); atomic_store(&blockRelease,false);
     h->service.hardware.read=read_temperature;
     h->service.hardware.write=write_control;
@@ -318,6 +325,49 @@ static void modes(Harness *h, bool arm, int n) {
     end(h,KZ_INVALID);
 }
 
+// Vary tachometer response latency and make a one-sample spike match
+// the target. The guard must not pass until both actual fans settle.
+static void ramp(Harness *h, bool arm, int n, int a, int b, int spike) {
+    start(h,arm,n,false);
+    int baseline=arm?0:1400,goal=arm?1900:2100;
+    for (int j=0;j<n;j++) atomic_store(&reported[j],baseline);
+    start_probe(h);
+    KzReply r=expect(h,KZ_ACTIVE);
+    CHECK(r.probe.count==(uint32_t)n);
+    int step[2]={a,b};
+    int firstPass=0;
+    for (int f=0;f<n;f++) {
+        int arrival=step[f];
+        // With these 700/1900 RPM steps the 120 RPM tolerance applies.
+        while (arrival>1 && baseline+(goal-baseline)*(arrival-1)/step[f]>=goal-120) --arrival;
+        if (firstPass<arrival+1) firstPass=arrival+1;
+    }
+    for (int i=1;i<=13;i++) {
+        for (int f=0;f<n;f++) {
+            int seconds=step[f],t=(i<seconds?i:seconds);
+            int actual=baseline+(goal-baseline)*t/seconds;
+            if (i==spike && i+1<seconds && baseline+(goal-baseline)*(i+1)/seconds<goal-120) actual=goal;
+            if (i>seconds) actual+=(i%2 ? 17 : -19);
+            atomic_store(&reported[f],actual);
+        }
+        advance(h);
+        if (i==firstPass) {
+            expect(h,KZ_ENDING);
+            r=expect(h,KZ_ENDED);
+            CHECK(r.reason==KZ_OK && r.probe.restored && r.probe.passed==((1u<<n)-1));
+            for (int f=0;f<n;f++) {
+                CHECK(abs(r.probe.measured[f]-goal)<=120);
+                CHECK(abs(r.probe.previous[f]-goal)<=120);
+            }
+            finished(h,KZ_OK);
+            return;
+        }
+        r=expect(h,KZ_ACTIVE);
+        CHECK(r.probe.passed!=((1u<<n)-1));
+    }
+    CHECK(false);
+}
+
 int main(void) {
     signal(SIGPIPE,SIG_IGN);
     test_curve();
@@ -400,6 +450,13 @@ int main(void) {
         end(&h,KZ_SENSOR);
         CHECK(!h.fake.writes);
     }
+    int cases=0;
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++)
+        for (int a=3;a<=12;a++) for (int b=3;b<=(n==1?3:12);b++) for (int i=0;i<3;i++) {
+            ramp(&h,arm,n,a,b,i);
+            cases++;
+        }
+    printf("PASS gradual response: %d sessions with different spin-up times and transient readings\n",cases);
     puts("PASS self-test: 40 sessions, one/two fans, partial response, heat, headroom and failed restore");
     puts("PASS presets: 24 sessions, fixed turbo limits, power, app override, GPU and malformed plans");
     puts("PASS IPC: 44 one/two-fan sessions, rapid edits, stop, timeout, disconnect, stall, expiry, malformed input");
