@@ -406,7 +406,10 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     }
     NSString *preset=@"";
     if (_testing) preset=@"test";
-    else if (_smart) preset=_wanted.action==KZ_TURBO ? @"maximum" : profileName((KzProfile)_wanted.plan.profile);
+    else if (_smart) {
+        if (_wanted.action==KZ_TURBO) preset=@"maximum";
+        else preset=(_wanted.plan.flags & KZ_CURVE) ? profileName((KzProfile)_wanted.plan.profile) : @"rules";
+    }
     NSMutableDictionary *model=[@{
         @"fans":fans,@"phase":phases[_phase],@"remaining":@(_remaining),
         @"temp":@(_snapshot.hottest),@"thermal":@(_snapshot.thermal),
@@ -524,6 +527,36 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     [self startPreset:KZ_MAXIMUM seconds:(uint32_t)choice.tag];
 }
 
+// Construct the report from the guard response, never from JavaScript or the
+// workspace. Only measurement and version information go on the clipboard.
+- (NSString *)probeReport {
+    if (_testing || !_probe.count || _probe.count>KZ_MAX_FANS) return nil;
+    NSOperatingSystemVersion os=NSProcessInfo.processInfo.operatingSystemVersion;
+    NSMutableString *report=[NSMutableString stringWithFormat:
+        @"KazeBar %@ · %@ · macOS %ld.%ld.%ld\n风扇自检 · %u 只 · 单位 RPM\n",
+        KZ_VERSION,KZ_ARCH,(long)os.majorVersion,(long)os.minorVersion,(long)os.patchVersion,_probe.count];
+    for (unsigned i=0;i<_probe.count;i++) {
+        NSString *previous=_probe.previous[i]<0 ? @"—" : [@(_probe.previous[i]) stringValue];
+        NSString *measured=_probe.measured[i]<0 ? @"—" : [@(_probe.measured[i]) stringValue];
+        NSString *delta=_probe.measured[i]<0 ? @"—" :
+            [NSString stringWithFormat:@"%+d",_probe.measured[i]-_probe.goal[i]];
+        [report appendFormat:@"风扇 %u　初始 %d　目标 %d　最近两次 %@ / %@　偏差 %@　%@\n",
+            i+1,_probe.before[i],_probe.goal[i],previous,measured,delta,
+            (_probe.passed & (1u<<i))?@"响应通过":@"响应未确认"];
+    }
+    [report appendFormat:@"恢复系统调速%@ · %@",_probe.restored?@"已确认":@"未确认",statusName(_probeIssue)];
+    return report;
+}
+
+- (void)copyProbe {
+    NSString *report=[self probeReport];
+    if (!report) return;
+    NSPasteboard *board=NSPasteboard.generalPasteboard;
+    [board clearContents];
+    BOOL success=[board setString:report forType:NSPasteboardTypeString];
+    [_web evaluateJavaScript:success?@"window.kazeCopied(true)":@"window.kazeCopied(false)" completionHandler:nil];
+}
+
 - (void)startProbe {
     if (![self canStartControl]) { [self render];return; }
     _probe=(KzProbe){0};
@@ -555,6 +588,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     } else if ([type isEqualToString:@"login"] && validInteger(body[@"enabled"],0,1)) {
         [self changeLogin:[body[@"enabled"] boolValue]];
     } else if ([type isEqualToString:@"probe"]) [self startProbe];
+    else if ([type isEqualToString:@"copyProbe"]) [self copyProbe];
     else if ([type isEqualToString:@"addRule"]) [self addRule];
     else if ([type isEqualToString:@"ruleMode"] && _phase==Idle &&
              validRuleText(body[@"id"],255) && ruleProfile(body[@"mode"])) {

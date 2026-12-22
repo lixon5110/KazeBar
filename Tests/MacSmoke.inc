@@ -65,6 +65,16 @@
         fprintf(stderr,"Panel failed to start: ready %d, visible %d, policy %ld\n",_ready,_panel.visible,(long)NSApp.activationPolicy);
         exit(2);
     }
+    if (index==0 && KAZE_TEST_FANS==1) {
+        _rules=@[];
+        [_prefs setBool:YES forKey:PrefCurve];
+        [_prefs setBool:NO forKey:PrefPower];
+        [_prefs setBool:NO forKey:PrefPredict];
+        [_prefs setInteger:0 forKey:PrefCooldown];
+        [self smokeFixtures:1];
+        [self smokeSession:0];
+        return;
+    }
     if (index==0) {
         [self smokeSettings];
         _metrics=(KzMetrics){.cpu=36,.gpu=14,.power=KzOnAC};
@@ -113,7 +123,7 @@
                            @{@"id":@"example.blender",@"name":@"Blender",@"mode":@"maximum"}];
     if (index==8) [self smokeHistory];
     if (index==9) _probe=(KzProbe){.count=2,.passed=3,.restored=1,.before={2340,2680},
-                                     .goal={3040,3380},.measured={3032,3392}};
+                                     .goal={3040,3380},.previous={3026,3398},.measured={3032,3392}};
     [self smokeFixtures:fans];
     if (index==4) [_web evaluateJavaScript:@"document.getElementById('options').click()" completionHandler:nil];
     if (index==5) [_web evaluateJavaScript:@"document.getElementById('backBtn').click()" completionHandler:nil];
@@ -197,7 +207,12 @@
                     if (app.bundleIdentifier.length && !app.terminated) { fixture=app; break; }
                 }
                 if (!fixture.bundleIdentifier.length) exit(14);
-                _rules=@[@{@"id":fixture.bundleIdentifier,@"name":@"测试应用"}];
+                NSString *appID=fixture.bundleIdentifier;
+                _rules=@[@{@"id":appID,@"name":@"系统",@"mode":@"system"},
+                         @{@"id":appID,@"name":@"性能",@"mode":@"performance"},
+                         @{@"id":appID,@"name":@"测试应用",@"mode":@"maximum"}];
+                KzSignals signals=[self currentSignals];
+                if (signals.app!=KZ_MAXIMUM || ![_matchedApp isEqual:@"测试应用"]) exit(27);
                 stage++;
             }
             break;
@@ -235,11 +250,14 @@
             }
             break;
         case 12:
-            if (_phase==Active && _testing && _probe.count==2) stage++;
+            if (_phase==Active && _testing && _probe.count==KAZE_TEST_FANS) stage++;
             break;
         case 13:
-            if (_phase==Idle && !_testing && _probe.restored && _probe.passed==3) {
-                puts("PASS native simulated self-test: both tachometers, two samples and verified restore");
+            if (_phase==Idle && !_testing && _probe.restored && _probe.passed==(1u<<KAZE_TEST_FANS)-1u) {
+                NSString *report=[self probeReport];
+                if (![report containsString:@"最近两次"] || ![report containsString:@"恢复系统调速已确认"] ||
+                    [report containsString:@"测试应用"] || [report containsString:@"风扇 2　"]!=(KAZE_TEST_FANS==2)) exit(28);
+                printf("PASS native simulated self-test: %d fans, last two samples, verified restore and report\n",KAZE_TEST_FANS);
                 [_web evaluateJavaScript:@"['backBtn','backBtn','apply'].forEach(id=>document.getElementById(id).click())" completionHandler:nil];
                 stage++;
             }

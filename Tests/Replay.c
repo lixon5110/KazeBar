@@ -35,12 +35,26 @@ int main(int argc,char **argv) {
         const char *basename=strrchr(argv[i],'/');
         printf("%-22s %2d fan(s) %3d C  %-10s",basename?basename+1:argv[i],s.count,s.hottest,kz_error_key(result));
         if (s.count) printf(" %d..%d",s.fans[0].minimum,s.fans[0].maximum);
+        Fake capture=hw;
         if (!result) {
             int goals[KZ_MAX_FANS]={0};
             for (int j=0;j<s.count;j++) goals[j]=(s.fans[j].minimum+s.fans[j].maximum)/2;
             CHECK(kz_set(&c,goals,s.count)==KZ_OK);
             CHECK(kz_restore(&c));
         }
+        hw=capture;
+        c=(KzControl){.bus={&hw,read_fake,write_fake,thermal_fake,pause_fake,false}};
+        hw.mirror=true;
+        KzError probe=kz_start_probe(&c);
+        printf("  probe %s",kz_error_key(probe));
+        if (probe==KZ_OK) {
+            CHECK(s.hottest>0 && s.hottest<KZ_PROBE_LIMIT_C);
+            CHECK(kz_check(&c,true)==KZ_OK);
+            for (int j=0;j<s.count;j++) {
+                CHECK(c.goals[j]>=s.fans[j].rpm+500 && c.goals[j]<=s.fans[j].maximum);
+            }
+            CHECK(kz_restore(&c));
+        } else CHECK(!hw.writes && !kz_claimed(&c));
         puts("");
     }
 }

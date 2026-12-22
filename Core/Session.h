@@ -7,7 +7,6 @@
 #define KZ_PROTOCOL 0x4b5a0003u
 #define KZ_DEADMAN_MS 6000
 #define KZ_SETTLE_MS 15000
-#define KZ_PROBE_LIMIT_C 65
 #define KZ_PROBE_SECONDS 15
 
 typedef enum { KZ_PING = 1, KZ_APPLY, KZ_STOP, KZ_ARM, KZ_TURBO, KZ_PROBE } KzAction;
@@ -21,7 +20,7 @@ typedef struct {
 } KzRequest;
 typedef struct {
     uint32_t count, passed, restored;
-    int32_t before[KZ_MAX_FANS], goal[KZ_MAX_FANS], measured[KZ_MAX_FANS];
+    int32_t before[KZ_MAX_FANS], goal[KZ_MAX_FANS], previous[KZ_MAX_FANS], measured[KZ_MAX_FANS];
 } KzProbe;
 typedef struct {
     uint32_t protocol, state, reason, secondsLeft;

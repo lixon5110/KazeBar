@@ -109,6 +109,14 @@ static KzError heat(int thermal, int cpu) {
     return KZ_OK;
 }
 
+static KzError control_heat(const KzControl *c,int thermal,int temp) {
+    KzError err=heat(thermal,temp);
+    if (err) return err;
+    if ((c->intent!=KZ_MANUAL_CONTROL || c->initial.hottest>0) && temp<=0) return KZ_SENSOR;
+    if (c->intent==KZ_PROBE_CONTROL && (thermal!=0 || temp>=KZ_PROBE_LIMIT_C)) return KZ_HOT;
+    return KZ_OK;
+}
+
 KzError kz_scan(const KzBus *b, KzSnapshot *s) {
     memset(s, 0, sizeof(*s));
     s->thermal = b->thermal(b->ctx);
@@ -250,8 +258,7 @@ static KzError settle(KzControl *c, unsigned ms) {
     const KzBus *b=&c->bus;
     if (!b->delay(b->ctx,ms,false)) return KZ_CANCELLED;
     int temp=hottest(b);
-    if (c->initial.hottest>=0 && temp<0) return KZ_SENSOR;
-    return heat(b->thermal(b->ctx),temp);
+    return control_heat(c,b->thermal(b->ctx),temp);
 }
 
 static KzError enter_mode(KzControl *c, int i) {
@@ -335,9 +342,8 @@ KzError kz_check(const KzControl *c, bool checkActual) {
     const KzBus *b = &c->bus;
     if (!c->active || fan_count(b) != c->initial.count) return KZ_SENSOR;
     int max = hottest(b);
-    KzError temp = heat(b->thermal(b->ctx),max);
+    KzError temp=control_heat(c,b->thermal(b->ctx),max);
     if (temp) return temp;
-    if (c->initial.hottest >= 0 && max < 0) return KZ_SENSOR;
     if (c->touchedTest && read_mode(b,KZ_TEST) != 1) return KZ_VERIFY;
     if (c->maskBits) {
         KzValue mask;
@@ -361,16 +367,16 @@ KzError kz_check(const KzControl *c, bool checkActual) {
     return KZ_OK;
 }
 
-KzError kz_set(KzControl *c, const int *rpm, int n) {
-    bool starting = !c->active;
-    if (starting && kz_claimed(c)) return KZ_RESTORE;
-    KzError err = starting ? kz_scan(&c->bus,&c->initial) : kz_check(c,false);
-    if (!err) err = kz_validate(&c->initial,rpm,n);
+static KzError commit_goals(KzControl *c, const int *rpm, int n, KzError err) {
+    bool starting=!c->active;
+    if (!err) err=kz_validate(&c->initial,rpm,n);
     if (!err && !c->bus.write) err = KZ_READ_ONLY;
     for (int i=0; !err && i<n; ++i) {
         if (!c->bus.delay(c->bus.ctx,0,false)) { err = KZ_CANCELLED; break; }
-        if (starting) err = enter_mode(c,i);
-        if (!err && (starting || rpm[i] != c->goals[i])) err = target(c,i,rpm[i]);
+        if (c->intent!=KZ_MANUAL_CONTROL) err=settle(c,0);
+        if (!err && starting) err=enter_mode(c,i);
+        if (!err && starting && c->intent!=KZ_MANUAL_CONTROL) err=settle(c,0);
+        if (!err && (starting || rpm[i]!=c->goals[i])) err=target(c,i,rpm[i]);
     }
     if (!err) {
         memcpy(c->goals,rpm,(size_t)n*sizeof(*rpm));
@@ -383,4 +389,44 @@ KzError kz_set(KzControl *c, const int *rpm, int n) {
     }
     if (err && kz_claimed(c) && !kz_restore(c)) return KZ_RESTORE;
     return err;
+}
+
+KzError kz_set(KzControl *c,const int *rpm,int n) {
+    if (!c->active && kz_claimed(c)) return KZ_RESTORE;
+    KzError err=c->active ? kz_check(c,false) : kz_scan(&c->bus,&c->initial);
+    if (!err && !c->active) err=control_heat(c,c->initial.thermal,c->initial.hottest);
+    if (!err && c->intent==KZ_SMART_CONTROL && !c->active && !kz_validate(&c->initial,rpm,n)) {
+        // The firmware can raise demand between the policy sample and this
+        // preflight. Preserve the most recent system floor before taking over.
+        int goals[KZ_MAX_FANS]={0};
+        for (int i=0;i<n;i++) {
+            const KzFan *f=&c->initial.fans[i];
+            int floor=f->target>f->rpm ? f->target : f->rpm;
+            goals[i]=floor>rpm[i] ? floor : rpm[i];
+            if (goals[i]>f->maximum) goals[i]=f->maximum;
+        }
+        return commit_goals(c,goals,n,KZ_OK);
+    }
+    return commit_goals(c,rpm,n,err);
+}
+
+KzError kz_start_probe(KzControl *c) {
+    if (c->active || kz_claimed(c)) return KZ_IN_USE;
+    c->intent=KZ_PROBE_CONTROL;
+    KzSnapshot *s=&c->initial;
+    KzError err=kz_scan(&c->bus,s);
+    if (err) return err;
+    err=control_heat(c,s->thermal,s->hottest);
+    if (err) return err;
+    // Take the baseline and calculate the step from the same fresh scan.
+    // Refuse the entire test before claiming any fan if one lacks headroom.
+    int goals[KZ_MAX_FANS]={0};
+    for (int i=0;i<s->count;i++) {
+        const KzFan *f=&s->fans[i];
+        int floor=f->rpm>f->target ? f->rpm : f->target;
+        if (floor<f->minimum) floor=f->minimum;
+        if (f->maximum-floor<500) return KZ_HEADROOM;
+        goals[i]=floor+700>f->maximum ? f->maximum : floor+700;
+    }
+    return commit_goals(c,goals,s->count,KZ_OK);
 }

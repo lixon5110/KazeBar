@@ -197,7 +197,7 @@ static void probes(Harness *h, bool arm, int n) {
     for (int i=0;i<n;i++) {
         CHECK(rep.probe.before[i]==(arm?0:1400));
         CHECK(rep.probe.goal[i]==(arm?1900:2100));
-        CHECK(rep.probe.measured[i]==-1);
+        CHECK(rep.probe.measured[i]==-1 && rep.probe.previous[i]==-1);
     }
     advance(h);
     rep=expect(h,KZ_ACTIVE);
@@ -207,7 +207,7 @@ static void probes(Harness *h, bool arm, int n) {
     CHECK(!rep.probe.restored);
     rep=expect(h,KZ_ENDED);
     CHECK(rep.reason==KZ_OK && rep.probe.passed==((1u<<n)-1) && rep.probe.restored);
-    for (int i=0;i<n;i++) CHECK(rep.probe.measured[i]==rep.probe.goal[i]);
+    for (int i=0;i<n;i++) CHECK(rep.probe.measured[i]==rep.probe.goal[i] && rep.probe.previous[i]==rep.probe.goal[i]);
     finished(h,KZ_OK);
 
     start(h,arm,n,true);

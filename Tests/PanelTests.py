@@ -168,13 +168,146 @@ def test(browser, name):
         show(2,curve=False)
         assert get('#arm').is_disabled()
         get('#backBtn').click()
+    # New controls share the live renderer. Edits must survive each sensor tick.
+    for scheme in ['light','dark']:
+        page.emulate_media(color_scheme=scheme)
+        for n in [1,2]:
+            show(n)
+            for profile in ['balanced','performance','maximum']:
+                get(f'[data-preset="{profile}"]').click()
+                assert last()=={'type':'preset','mode':profile}
+                assert get('#apply').is_disabled()
+                show(n,phase='authorizing',smart=True,preset=profile)
+                assert get('#adjust').is_hidden()
+                visible_ok((scheme,n,profile,'authorize'));cases+=1
+                show(n,phase='active',smart=True,preset=profile,effective=profile,trigger='power',
+                     source=2,eligible='inUse')
+                visible_ok((scheme,n,profile));cases+=1
+                assert get('#automatic').is_enabled()
+                assert get(f'[data-preset="{profile}"]').get_attribute('aria-pressed')=='true'
+                get('[data-preset="system"]').click();assert last()=={'type':'automatic'}
+                show(n)
+            for trigger,label in [('rise','智能预冷'),('load','智能预冷'),('cooldown','延时散热')]:
+                show(n,phase='active',smart=True,preset='balanced',effective='balanced',trigger=trigger,
+                     source=1,coolLeft=26,eligible='inUse')
+                assert get('#phase').inner_text()==label
+                visible_ok((scheme,n,trigger));cases+=1
+            show(n,temp=-1)
+            assert get('[data-preset="maximum"]').is_disabled()
+            show(n,issue='unconfirmed')
+            assert get('[data-preset="system"]').get_attribute('aria-pressed')=='false'
+            show(n)
+            get('#options').click()
+            get('[data-turbo="60"]').click()
+            assert last()['type']=='preferences' and last()['turbo']==60
+            get('#showTemp').click()
+            get('#showIcon').click()
+            assert last()['showTemp'] and not last()['showIcon']
+            get('#showTemp').click()
+            assert last()['showIcon'] and not last()['showTemp']
+            get('#login').click()
+            assert last()=={'type':'login','enabled':True}
+            show(n,login='pending')
+            assert get('#loginApproval').is_visible()
+            get('#login').click()
+            assert last()=={'type':'login','enabled':False}
+            get('#testBtn').click()
+            visible_ok((scheme,n,'probe'));cases+=1
+            show(n,thermal=1);assert get('#startTest').is_disabled()
+            show(n,temp=65);assert get('#startTest').is_disabled()
+            show(n,eligible='readOnly');assert get('#startTest').is_disabled()
+            show(n);get('#startTest').click()
+            assert last()=={'type':'probe'}
+            show(n,phase='active',testing=True,remaining=12,eligible='inUse')
+            assert get('#testTime').inner_text()=='剩余 12 秒'
+            get('#startTest').click();assert last()=={'type':'automatic'}
+            results=[dict(before=2000+i*200,goal=2700+i*200,measured=2690+i*200,passed=True) for i in range(n)]
+            show(n,results=results,restored=True,probeIssue='ok')
+            assert get('#testTitle').inner_text()=='自检通过' and get('#testRows .passed').count()==n
+            assert get('#testRows tr').first.locator('td').last.inner_text()=='-10'
+            get('#copyProbe').click();assert last()=={'type':'copyProbe'}
+            page.evaluate('window.kazeCopied(true)')
+            assert get('#copyProbe').inner_text()=='已复制'
+            show(n,results=results,restored=False,issue='restore',probeIssue='restore')
+            assert get('#startTest').is_disabled() and '无法确认' in get('#testStatus').inner_text()
+            assert get('#testTitle').inner_text()=='自检未通过'
+            results[-1]['passed']=False
+            show(n,results=results,restored=True,probeIssue='stalled')
+            assert get('#testTitle').inner_text()=='自检未通过'
+            assert get('#testRows .passed').count()==n-1
+            get('#backBtn').click();assert get('#settings').is_visible()
+            get('#backBtn').click()
+        show(2,predict=True,powerAware=False,cooldown=30,source=2,rules=[
+            dict(id='com.test.safe',name='<img src="https://invalid.invalid/">下载',mode='system')])
+        get('#rulesBtn').click()
+        assert get('#ruleList img').count()==0
+        get('#ruleList select').select_option('performance')
+        assert last()=={'type':'ruleMode','mode':'performance','id':'com.test.safe'}
+        get('#powerAware').click()
+        get('#cooldown').select_option('120')
+        assert last()=={'type':'policy','predict':True,'powerAware':True,'cooldown':120}
+        get('#curveBtn').click()
+        visible_ok((scheme,'curve'));cases+=1
+        assert get('.handle').count()==4
+        knob=get('.handle').first
+        knob.press('ArrowLeft');knob.press('Shift+ArrowUp')
+        assert get('#pointTemp').input_value()=='54' and get('#pointPct').input_value()=='35'
+        rect=knob.bounding_box()
+        x=rect['x']+rect['width']/2
+        y=rect['y']+rect['height']/2
+        page.mouse.move(x,y)
+        page.mouse.down()
+        page.mouse.move(x-27,y-12,steps=5)
+        show(2,temp=62)
+        page.mouse.move(x-33,y-15,steps=2)
+        page.mouse.up()
+        assert get('#pointTemp').input_value()=='49',get('#pointTemp').input_value()
+        assert get('#pointPct').input_value()=='45'
+        get('#nodeChoices button').nth(1).click()
+        press('#pointTemp','Home')
+        assert get('#pointTemp').input_value()=='52'
+        get('#nodeChoices button').last.click()
+        assert get('#pointPct').is_disabled()
+        get('#saveCurve').click()
+        assert last()=={'type':'nodes','points':[[49,45],[52,54],[71,79],[78,100]]},last()
+        show(2,nodes=last()['points'])
+        assert '49' in get('#curveSummary').inner_text()
+        get('#curveBtn').click();get('#resetCurve').click()
+        assert get('#pointTemp').input_value()=='55'
+        page.keyboard.press('Escape')
+        assert get('#rulesPage').is_visible()
+        show(2,phase='armed',smart=True)
+        get('#curveBtn').click()
+        assert get('#pointTemp').is_disabled() and get('#resetCurve').is_disabled()
+        get('#backBtn').click();get('#backBtn').click()
+        show(2)
+        get('#historyBtn').click()
+        assert last()=={'type':'history','shown':True}
+        assert '等待采样' in get('#historyStatus').inner_text()
+        start=1780000000000
+        data=[[start+i*5000,46+i%24,1500+i*2,1750+i] for i in range(721)]
+        data[-3]=[data[-3][0],-1]
+        show(2,history=data)
+        for minutes in [5,30,60]:
+            get(f'[data-period="{minutes}"]').click()
+            visible_ok((scheme,'history',minutes));cases+=1
+            assert get('#rpmPlot .profile-line').count()==2
+            assert get('#rpmPlot .profile-line').first.get_attribute('d').count('M')==2
+            assert get('#tempPlot .profile-line').get_attribute('d').count('L')==minutes*12-2
+        get('#plots').press('ArrowLeft')
+        assert '2938' in get('#historyRPM').inner_text()
+        get('#plots').press('ArrowLeft')
+        assert get('#historyTemp').inner_text()=='—'
+        show(2)
+        assert get('#rpmPlot .profile-line').count()==2
+        get('#backBtn').click();assert last()=={'type':'history','shown':False}
     show(2)
     for i in range(100):
         show(2,temp=40+i%20,thermal=0)
     assert get('.dial').count()==2 and get('.number').count()==2
     assert not errors,errors
     page.close()
-    print(f'PASS {name} {browser.version}: {cases} layouts, keyboard, pointer, independent/link, privacy, 100 live refreshes')
+    print(f'PASS {name} {browser.version}: {cases} layouts, keyboard, pointer, independent/link, privacy, presets, rules, curve drag, history, probe, 100 live refreshes')
 
 if __name__=='__main__':
     with sync_playwright() as pw:

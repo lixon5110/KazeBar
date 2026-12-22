@@ -27,19 +27,19 @@ int main(int argc,const char **argv) {
     Fake hw;
     volatile sig_atomic_t stop=0;
 #ifdef __x86_64__
-    KzControl device=fake_open(&hw,false,2);
+    KzControl device=fake_open(&hw,false,KAZE_TEST_FANS);
 #else
-    KzControl device=fake_open(&hw,true,2);
+    KzControl device=fake_open(&hw,true,KAZE_TEST_FANS);
 #endif
     device.bus.delay=delay;
     hw.mirror=true;
-    put(&hw,kz_fan_key(1,'M','x'),real(6450));
+    if (KAZE_TEST_FANS==2) put(&hw,kz_fan_key(1,'M','x'),real(6450));
     KzError reason=kz_serve((KzService){fd,device.bus,ticks,&stop});
     if (device.bus.appleSilicon) CHECK(!look(&hw,KZ_TEST)->bytes[0]);
     else CHECK(!look(&hw,KZ_MASK)->bytes[1]);
     char mode=device.bus.appleSilicon?'m':'M';
     CHECK(!look(&hw,kz_fan_key(0,mode,'d'))->bytes[0]);
-    CHECK(!look(&hw,kz_fan_key(1,mode,'d'))->bytes[0]);
+    if (KAZE_TEST_FANS==2) CHECK(!look(&hw,kz_fan_key(1,mode,'d'))->bytes[0]);
     close(fd);
     return reason==KZ_OK ? 0 : 2;
 }

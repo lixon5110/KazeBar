@@ -184,7 +184,7 @@ body.has-notice #actions{padding:5px 0 12px}
 .choices{gap:13px}
 .choices label{gap:4px;font-size:12px;cursor:pointer}
 .choices input{appearance:auto;-webkit-appearance:checkbox;accent-color:var(--accent);width:14px;height:14px;cursor:pointer}
-#loginApproval,#curveBtn,#resetCurve{color:var(--accent)}
+#loginApproval,#curveBtn,#resetCurve,#copyProbe{color:var(--accent)}
 #loginHint,.failed{color:var(--red)}
 #curveBtn{gap:0}
 #rulesContent .help{margin-top:0;font-size:11.5px}

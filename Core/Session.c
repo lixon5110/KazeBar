@@ -5,7 +5,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
-_Static_assert(sizeof(KzRequest) == 116 && sizeof(KzReply) == 164, "unexpected local protocol ABI");
+_Static_assert(sizeof(KzRequest) == 116 && sizeof(KzReply) == 204, "unexpected local protocol ABI");
 
 bool kz_turbo_duration_ok(uint32_t sec) { return sec==60 || sec==180 || sec==300; }
 bool kz_duration_ok(uint32_t sec) { return sec == 300 || sec == 900 || sec == 1800; }
@@ -153,25 +153,15 @@ static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, u
 // Test only a modest upward step. Firmware target readback is checked by
 // kz_set/kz_check. A pass additionally requires two actual tachometer samples.
 static KzError begin_probe(Link *l, KzControl *c) {
-    KzSnapshot s;
-    KzError status=kz_scan(&c->bus,&s);
+    KzError status=kz_start_probe(c);
     if (status) return status;
-    if (s.hottest<=0) return KZ_SENSOR;
-    if (s.hottest>=KZ_PROBE_LIMIT_C || s.thermal!=0) return KZ_HOT;
-    KzProbe probe={0};
-    for (int i=0;i<s.count;i++) {
-        const KzFan *f=&s.fans[i];
-        int floor=f->rpm>f->target ? f->rpm : f->target;
-        if (floor<f->minimum) floor=f->minimum;
-        if (f->maximum-floor<500) return KZ_HEADROOM;
-        probe.goal[i]=floor+700>f->maximum ? f->maximum : floor+700;
-        probe.before[i]=f->rpm;
-        probe.measured[i]=-1;
+    l->probe.count=(uint32_t)c->initial.count;
+    for (int i=0;i<c->initial.count;i++) {
+        l->probe.goal[i]=c->goals[i];
+        l->probe.before[i]=c->initial.fans[i].rpm;
+        l->probe.previous[i]=-1;
+        l->probe.measured[i]=-1;
     }
-    status=kz_set(c,probe.goal,s.count);
-    if (status) return status;
-    probe.count=(uint32_t)s.count;
-    l->probe=probe;
     l->expires=l->svc.clockMillis()+KZ_PROBE_SECONDS*1000u;
     return KZ_OK;
 }
@@ -188,6 +178,7 @@ static KzError sample_probe(Link *l, KzControl *c) {
     uint32_t good=0;
     for (int i=0;i<sample.count;i++) {
         int actual=sample.fans[i].rpm;
+        p->previous[i]=p->measured[i];
         p->measured[i]=actual;
         int margin=p->goal[i]/20;
         if (margin<120) margin=120;
@@ -222,6 +213,7 @@ KzError kz_serve(KzService service) {
         } else if (commandReady && (link.command.action==KZ_ARM || link.command.action==KZ_TURBO)) {
             if (!reply(&link,KZ_STARTING,KZ_OK,0)) { halt(&link,KZ_DISCONNECTED); break; }
             link.armed=true;
+            c.intent=KZ_SMART_CONTROL;
             if (link.command.action==KZ_TURBO) link.plan.profile=KZ_MAXIMUM;
             else {
                 link.plan=link.command.plan;

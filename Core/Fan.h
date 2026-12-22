@@ -7,6 +7,7 @@
 
 #define KZ_MAX_FANS 10
 #define KZ_LIMIT_C 85
+#define KZ_PROBE_LIMIT_C 65
 #define KZ_MAX_RPM 16383
 #define KZ_KEY(a,b,c,d) ((uint32_t)(a)<<24 | (uint32_t)(b)<<16 | (uint32_t)(c)<<8 | (uint32_t)(d))
 #define KZ_FNUM KZ_KEY('F','N','u','m')
@@ -58,8 +59,10 @@ typedef struct {
     KzError status;
 } KzSnapshot;
 
+typedef enum { KZ_MANUAL_CONTROL, KZ_SMART_CONTROL, KZ_PROBE_CONTROL } KzIntent;
 typedef struct {
     KzBus bus;
+    KzIntent intent;
     KzSnapshot initial;
     uint16_t touched, maskBits;
     bool touchedTest, active;
@@ -73,6 +76,7 @@ int kz_temperature(const KzValue *value);
 KzError kz_scan(const KzBus *bus, KzSnapshot *snapshot);
 KzError kz_validate(const KzSnapshot *snapshot, const int *rpm, int count);
 KzError kz_set(KzControl *control, const int *rpm, int count);
+KzError kz_start_probe(KzControl *control);
 KzError kz_check(const KzControl *control, bool checkActual);
 bool kz_restore(KzControl *control);
 bool kz_claimed(const KzControl *control);

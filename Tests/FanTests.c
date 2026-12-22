@@ -125,7 +125,47 @@ static void failures(void) {
     }
 }
 
+static bool hotter_after_mode(void *ctx, uint32_t key, const KzValue *v) {
+    bool ok=write_fake(ctx,key,v);
+    if ((key&255)=='d' && v->bytes[0]) put(ctx,TEMP_KEY,real(65));
+    return ok;
+}
+
+static bool heat_during_wait(void *ctx,unsigned ms,bool restoring) {
+    if (ms && !restoring) put(ctx,TEMP_KEY,real(65));
+    return pause_fake(ctx,ms,restoring);
+}
+
+static void adaptive_limits(void) {
+    Fake m; KzControl c;
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) {
+        c=fake_open(&m,arm,n);
+        put(&m,kz_fan_key(n-1,'A','c'),real(5900));
+        CHECK(kz_start_probe(&c)==KZ_HEADROOM && !m.writes);
+        c=fake_open(&m,arm,n);
+        m.pressure=1; CHECK(kz_start_probe(&c)==KZ_HOT && !m.writes);
+        c=fake_open(&m,arm,n);
+        m.missing=TEMP_KEY; CHECK(kz_start_probe(&c)==KZ_SENSOR && !m.writes);
+        c=fake_open(&m,arm,n);
+        c.bus.write=hotter_after_mode;
+        CHECK(kz_start_probe(&c)==KZ_HOT && !kz_claimed(&c));
+        CHECK(kz_decode_rpm(look(&m,kz_fan_key(0,'T','g')))==(arm?0:1400));
+        c=fake_open(&m,arm,n);
+        m.altered=kz_fan_key(0,'T','g');c.bus.delay=heat_during_wait;
+        CHECK(kz_start_probe(&c)==KZ_HOT && !kz_claimed(&c));
+        c=fake_open(&m,arm,n);
+        c.intent=KZ_SMART_CONTROL;
+        m.missing=TEMP_KEY;CHECK(kz_set(&c,pair,n)==KZ_SENSOR && !m.writes);
+        m.missing=0; m.mirror=true;
+        put(&m,kz_fan_key(0,'A','c'),real(5500));
+        CHECK(kz_set(&c,pair,n)==KZ_OK && c.goals[0]==5500);
+        CHECK(kz_restore(&c));
+    }
+    puts("PASS fresh thermal checks: re-read before writes, heat during waits, probe headroom and smart floor");
+}
+
 int main(void) {
+    adaptive_limits();
     encoding(); noWrite(); intel(); silicon(); failures();
     puts("PASS core: 16,384 RPM encodings, 16,384 masks, Intel + Apple Silicon, bounds and rollback");
 }

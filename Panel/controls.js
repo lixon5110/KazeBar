@@ -133,6 +133,7 @@
   function renderTest(){
     const run=!!snap.testing;
     const rows=snap.results || [],done=rows.length && !run;
+    byId('copyProbe').hidden=!done;
     const table=byId('testRows');
     table.replaceChildren();
     const cell=(tr,value)=>el(tr,'td','',Number.isFinite(value) && value>=0?value:'—');
@@ -171,6 +172,14 @@
     btn.textContent=run?'取消自检并恢复自动':done?'重新自检':'开始自检';
     btn.disabled=run?snap.phase==='ending':!available;
   }
+  let copyTimer;
+  window.kazeCopied=success=>{
+    const button=byId('copyProbe');
+    button.textContent=success?'已复制':'复制失败';
+    clearTimeout(copyTimer);
+    copyTimer=setTimeout(()=>button.textContent='复制结果',1800);
+  };
+  on('copyProbe',()=>send('copyProbe'));
   on('testBtn',()=>showPage('testPage'));
   on('curveBtn',()=>showPage('curvePage'));
   on('historyBtn',()=>showPage('historyPage'));
