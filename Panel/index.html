@@ -122,7 +122,7 @@
     <p id="powerInfo" class="help"></p>
     <button id="quietBtn" class="setting nav-row">夜间模式与共振避让<svg><use href="#next"/></svg></button>
     <div class="setting rules-heading">
-      <span>应用规则</span><button id="addRule" class="text-btn">＋ 添加应用</button>
+      <span title="多个应用同时匹配时，采用散热更强的模式。应用优先，其次是夜间、电源和基础曲线。">应用规则</span><button id="addRule" class="text-btn">＋ 添加应用</button>
     </div>
     <p id="noRules" class="help">为游戏、剪辑或办公软件分别选择散热模式。</p>
     <ul id="ruleList" aria-label="应用与散热模式"></ul>
@@ -204,6 +204,7 @@
       <button class="secondary" id="saveProfile">保存</button>
     </div>
     <p class="help">保存曲线、应用规则、夜间设置和共振区间。载入后可编辑，点主面板左上角可直接启用。</p>
+    <button id="recoverCustom" class="text-btn" hidden>恢复上次未命名的设置</button>
     <div class="setting"><strong>我的方案</strong><span id="profileCount"></span></div>
     <ul id="profileList"></ul>
     <p class="help" id="profileHint" role="status"></p>

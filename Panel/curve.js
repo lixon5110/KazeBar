@@ -100,7 +100,7 @@
     const rpms=snap.fans.filter(safeFan).map(f=>f.min+Math.floor((f.max-f.min)*p/100));
     byId('curveRPM').textContent=rpms.length?'预计转速　'+rpms.join(' / ')+' RPM':'暂无可用的风扇转速范围。';
     byId('resetCurve').disabled=!editable;
-    byId('saveCurve').textContent=editable?'保存曲线':'返回智能调速';
+    caption(byId('saveCurve'),editable?'保存曲线':'返回智能调速');
     byId('curveHint').textContent=editable?'拖动节点或按方向键微调。百分比按可调范围计算，最后一个节点固定全速。':'调速期间只读。恢复自动后可编辑曲线。';
   }
   byId('pointTemp').addEventListener('input',e=>moveNode(+e.target.value,draft[selected][1]));

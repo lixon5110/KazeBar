@@ -1,0 +1,208 @@
+"""Exercise new controls against the exact embedded panel, without privileges."""
+import os
+import shutil
+import sys
+
+from playwright.sync_api import sync_playwright
+from PanelTests import fixture, bundle
+
+
+def exercise(browser, scheme, n):
+    page=browser.new_page(viewport={'width':360,'height':564}, locale='zh-CN',
+                          color_scheme=scheme, reduced_motion='reduce')
+    errors=[]
+    page.on('pageerror',lambda error:errors.append(str(error)))
+    page.on('request',lambda r:errors.append(r.url) if r.url.startswith(('http:','https:')) else None)
+    page.on('console',lambda c:errors.append(c.text) if c.type=='error' else None)
+    page.evaluate("""window.sent=[];Object.defineProperty(window,'webkit',
+        {value:{messageHandlers:{kaze:{postMessage:m=>sent.push(m)}}}})""")
+    page.set_content(bundle())
+    page.set_default_timeout(4800)
+    names=['游戏','办公','剪辑','夜间','<b>风栖</b>','这个方案的名字非常长会被截断']
+    rules=[dict(id='example.blender',name='Blender',mode='maximum',when='busy'),
+           dict(id='example.editor',name='Final Cut Pro',mode='performance',when='front')]
+    def show(**fields):
+        values=dict(profiles=names,profile='',rules=rules,bands=[[2800,3100],[3200,3600]][:n],keys=False,
+                    night=True,start=1320,end=420,wheel=False,alerts=True,source=2,cpu=50,gpu=-1,
+                    machine='MacBookPro18,4',predict=True,powerAware=False,cooldown=30,serial=45)
+        values.update(fields)
+        page.evaluate('(s)=>window.kazeRender(s)',fixture(n,**values))
+    el=page.locator
+    def click(sel):el(sel).click()
+    def last():
+        return page.evaluate('sent.at(-1)')
+    def check(msg):
+        assert last()==msg,(last(),msg,scheme,n)
+    def fit(key):
+        dims=page.evaluate('''()=>{
+            const m=document.querySelector('main:not([hidden]),section:not([hidden])');
+            const q=document.getElementById('quit').getBoundingClientRect();
+            const s=m.querySelector('.scroll')||m;
+            return [m.id,m.scrollHeight-m.clientHeight,m.scrollWidth-m.clientWidth,s.scrollWidth-s.clientWidth,
+                    q.right,q.bottom,document.body.scrollWidth-document.body.clientWidth];
+        }''')
+        assert dims[0]==key and max(dims[1:4])<=1 and dims[4]<=360 and dims[5]<=564 and dims[6]<=1,dims
+    show()
+    check({'type':'ready'})
+    # A preset change or wheel adjustment in the same grant updates all panes.
+    state=dict(phase='active',smart=True,eligible='inUse',preset='balanced',effective='balanced')
+    show(**state)
+    click('[data-preset="performance"]');check({'type':'preset','mode':'performance'})
+    show(**dict(state,preset='performance',serial=46))
+    click('#manualBtn');fit('main')
+    assert el('#manualCancel').is_visible()
+    el('#rows .number').first.fill('3400')
+    show(**dict(state,preset='performance',serial=46,temp=78))
+    assert el('#rows .number').first.input_value()=='3400'
+    click('#manualCancel')
+    assert not el('#apply').is_visible()
+    click('#manualBtn')
+    el('#rows .number').first.fill('3350')
+    click('#apply')
+    assert last()['type']=='apply' and last()['rpm'][0]==3350,(last(),page.evaluate('sent'),errors,el('#rows .number').first.input_value())
+    show(phase='active',eligible='inUse',serial=47)
+    click('[data-preset="maximum"]');check({'type':'preset','mode':'maximum'})
+    boost=dict(state,preset='maximum',boostLeft=150,sessionLeft=620,remaining=150,resumeManual=True,serial=48)
+    show(**boost);fit('main')
+    assert '手动' in el('#detailText').inner_text() and '返回' in el('#durationLabel').inner_text()
+    assert el('[data-preset="maximum"]').is_disabled()
+    click('#manualBtn')
+    el('#rows .number').first.fill('4000')
+    show(phase='active',eligible='inUse',serial=48)
+    assert el('#rows .number').first.input_value()=='3100'
+    assert '待应用' not in el('#phase').inner_text()
+    show(**boost)
+    click('#resume');check({'type':'resume'})
+    show(phase='active',serial=49)
+    assert el('#apply').is_visible() and el('#resume').is_hidden()
+    show(**dict(boost,sessionLeft=150))
+    assert '交还系统' in el('#detailText').inner_text()
+    show(phase='active',testing=True,eligible='inUse',serial=50)
+    assert el('#manualBtn').is_hidden() and el('[data-preset="balanced"]').is_disabled()
+    show(temp=-1);assert el('#apply').is_disabled()
+    show(temp=-1,eligible='sensor')
+    assert el('#apply').is_hidden() and el('#phase').inner_text()=='仅监测'
+    assert '温度' in el('#notice').inner_text()
+    show(temp=85);assert el('#apply').is_disabled()
+    show(alert='风扇 1 有散热需求但持续停转，请检查。')
+    assert '停转' in el('#notice').inner_text()
+    fit('main')
+    show(alert='停转',issue='restore');assert '恢复' in el('#notice').inner_text()
+    show()
+    click('#rulesBtn')
+    assert el('#busyHelp').is_visible() and el('.condition').first.input_value()=='busy'
+    el('.condition').first.select_option('front')
+    check(dict(type='condition',id='example.blender',when='front'))
+    click('#quietBtn');fit('quietPage')
+    assert el('#nightStart').input_value()=='22:00'
+    assert el('#nightEnd').input_value()=='07:00'
+    assert el('.bandRow').count()==n
+    for time in ['7:73','22:00','24:00','abc','33','-1:55']:
+        el('#nightEnd').fill(time)
+        assert el('#saveQuiet').is_disabled()
+    el('#nightEnd').fill('06:45')
+    val=el('.bandFields .field').nth(1)
+    for bad in ['1e3','123','2700','2800','6100','7000','']:
+        val.fill(bad);assert el('#saveQuiet').is_disabled(),bad
+    val.fill('3250')
+    show(temp=56)
+    assert val.input_value()=='3250' and '3300' in el('.bandRow .help').first.inner_text()
+    if n==2:el('.bandFields input[type=checkbox]').nth(1).click()
+    click('#saveQuiet')
+    check(dict(type='quiet',enabled=True,start=1320,end=405,bands=[[2800,3250],[0,0]][:n]))
+    show(**state)
+    click('#quietBtn')
+    assert el('#saveQuiet').is_disabled()
+    click('#backBtn')
+    show()
+    click('#curveBtn');el('#pointTemp').press('ArrowLeft')
+    temp=el('#pointTemp').input_value()
+    click('#simulate');fit('previewPage')
+    assert last()['type']=='preview' and last()['points'][0][0]==int(temp)
+    start=1790000000000
+    data=[[start+i*5000,55+i%24]+[1800+i,2300+i,1900+i,2500+i][:n*2] for i in range(361)]
+    data[-1][3]=-1
+    page.evaluate('data=>window.kazePreview(data)',data)
+    assert el('#previewPlot .profile-line').count()==2
+    assert '系统自动' in el('#previewValues').inner_text()
+    el('#previewPlot').press('ArrowLeft')
+    assert '2659' in el('#previewValues').inner_text()
+    if n==2:
+        el('#previewFan').select_option('1')
+        assert '2859' in el('#previewValues').inner_text()
+    else:assert el('#previewFan').is_hidden()
+    click('#previewBack')
+    assert el('#pointTemp').input_value()==temp
+    click('#backBtn');click('#backBtn')
+    show(profile=names[-1]);fit('main')
+    box=el('.brand').bounding_box()
+    assert box['x']+box['width']<=el('.header-actions').bounding_box()['x']-2
+    assert el('#closeBtn').bounding_box()['width']>=28
+    el('#profilePick').select_option('2');check(dict(type='profile',op='enable',name='剪辑'))
+    show(profile='剪辑')
+    el('#profilePick').select_option('manage');fit('profilesPage')
+    assert el('#profileList b').count()==0
+    el('#profileName').fill('剪辑')
+    click('#saveProfile')
+    assert '确认覆盖' in el('#saveProfile').inner_text()
+    click('#saveProfile');check(dict(type='profile',op='replace',name='剪辑'))
+    show()
+    el('#profileName').fill(' 安静编译 ')
+    click('#saveProfile');check(dict(type='profile',op='save',name='安静编译'))
+    show()
+    click('#profileList li:first-child button:first-of-type')
+    check(dict(type='profile',op='load',name='游戏'))
+    show()
+    click('#profileList li:first-child button:last-of-type')
+    assert el('#profileList .confirm').is_visible()
+    click('#profileList .confirm');check(dict(type='profile',op='delete',name='游戏'))
+    show(canRecover=True)
+    click('#recoverCustom');check(dict(type='profile',op='recover'))
+    show()
+    click('#importBtn');check(dict(type='profile',op='import'))
+    click('#exportBtn');check(dict(type='profile',op='export'))
+    show(**state);assert el('#importBtn').is_disabled()
+    click('#backBtn');fit('main')
+    show()
+    click('#options');click('#advancedBtn');fit('advancedPage')
+    for key in ['keys','wheel','alerts']:
+        click('#'+key)
+        check(dict(type='toggle',key=key,enabled=key!='alerts'))
+    show(keysHint='快捷键被占用')
+    assert el('#keysHint').inner_text()=='快捷键被占用'
+    click('#backBtn');click('#backBtn')
+    click('#historyBtn')
+    data=[[start+i*5000,50+i%30]+[1950+i,2000+i][:n] for i in range(721)]
+    events=[[data[0][0]+1000,'较早事件'],[data[-9][0]+100,'负载升高'],[data[-4][0],'<svg onload=bad()>']]
+    show(history=data,events=events)
+    fit('historyPage')
+    assert el('#rpmPlot .event-tick').count()==2
+    click('#eventsBtn');fit('eventsPage')
+    assert el('#eventsList li').count()==3 and el('#eventsList svg').count()==0
+    click('#eventsList li:last-child button')
+    assert el('[data-period="60"]').get_attribute('aria-pressed')=='true'
+    assert '1950' in el('#historyRPM').inner_text()
+    click('#eventsBtn')
+    show(history=data,events=[[start+1000*i,str(i)] for i in range(3600)])
+    assert el('#eventsList li').count()==81
+    click('#eventsList li:last-child button')
+    assert el('#eventsList li').count()==161
+    click('#backBtn');click('#backBtn')
+    check(dict(type='history',shown=False))
+    assert not errors, errors
+    page.close()
+    print('PASS interactions',browser.version,scheme,n,'fan(s): grant switch, profiles, night, bands, rules, simulated targets, events, warnings, shortcuts')
+
+
+if __name__=='__main__':
+    with sync_playwright() as pw:
+        for engine in sys.argv[1:] or ['webkit','chromium']:
+            options={}
+            chromium=os.environ.get('CHROMIUM') or shutil.which('chromium')
+            if engine=='chromium' and chromium:options['executable_path']=chromium
+            browser=getattr(pw,engine).launch(**options)
+            try:
+                for scheme in ['dark','light']:
+                    for n in [1,2]:exercise(browser,scheme,n)
+            finally:
+                browser.close()

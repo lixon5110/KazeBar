@@ -62,6 +62,7 @@ void presentProfileFile(NSWindow *parent,NSUserDefaults *prefs,BOOL importing,
         [confirm addButtonWithTitle:@"替换配置"];
         [confirm beginSheetModalForWindow:parent completionHandler:^(NSModalResponse choice) {
             if (choice!=NSAlertSecondButtonReturn) { completion(nil,NO);return; }
+            forgetCustom(prefs);
             applySettings(prefs,file[@"current"]);
             [prefs setObject:file[@"profiles"] forKey:PrefProfiles];
             [prefs setObject:file[@"duration"] forKey:PrefDuration];

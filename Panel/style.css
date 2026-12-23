@@ -188,10 +188,10 @@ body.has-notice #actions{padding:5px 0 12px}
 #loginHint,.failed{color:var(--red)}
 #curveBtn{gap:0}
 #rulesContent .help{margin-top:0;font-size:11.5px}
-#rulesContent .setting{min-height:33px}
+#rulesContent .setting{min-height:31px}
 #rulesContent label.setting{margin-top:4px}
 #ruleList{margin-bottom:5px}
-#ruleList li{min-height:33px}
+#ruleList li{min-height:31px}
 #ruleList li span{font-weight:500}
 #ruleList .text-btn{color:var(--dim)}
 #ruleActions .help{margin:0}
@@ -324,5 +324,8 @@ kbd{font-family:inherit;background:var(--fill);padding:2px 7px;border-radius:5px
 #testPage .test-panel{margin:12px 0;padding:2px 0 12px}
 #testPage .help{margin:6px 0}
 #testTable th,#testTable td{padding:5px 0}
-#quietBtn{border:0;margin-top:4px}
+#quietBtn{border:0;margin-top:0}
+#recoverCustom{color:var(--accent);margin:4px 0 0 -6px}
+#rulesContent:has(#busyHelp:not([hidden])) #rulePriority{display:none}
+#rulesContent:has(#busyHelp:not([hidden])) .help{line-height:1.45}
 .rules-heading{margin-top:3px}

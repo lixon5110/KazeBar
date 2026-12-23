@@ -225,7 +225,7 @@ def test(browser, name):
             show(n,results=results,restored=True,probeIssue='ok')
             assert get('#testTitle').inner_text()=='自检通过' and get('#testRows .passed').count()==n
             assert get('#testRows tr').first.locator('td').last.inner_text()=='-10'
-            get('#copyProbe').click();assert last()=={'type':'copyProbe'}
+            get('#copyProbe').click();assert last()=={'type':'copyProbe'},(last(),name,n,scheme,errors)
             page.evaluate('window.kazeCopied(true)')
             assert get('#copyProbe').inner_text()=='已复制'
             show(n,results=results,restored=False,issue='restore',probeIssue='restore')

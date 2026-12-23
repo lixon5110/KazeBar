@@ -14,6 +14,7 @@ session:
 	$(BUILD)/session
 ui:
 	python3 Tests/PanelTests.py
+	python3 Tests/InteractionTests.py webkit
 mac:
 	bash Tools/build.sh
 smc:

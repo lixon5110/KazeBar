@@ -8,7 +8,7 @@
   function clearConfirm(){
     confirmName=replaceName='';
     libraryKey='';
-    byId('saveProfile').textContent='保存';
+    caption(byId('saveProfile'),'保存');
   }
   function renderSettings(){
     for (const id of ['keys','wheel','alerts']) byId(id).checked=!!snap[id];
@@ -65,9 +65,10 @@
         });
       }
     }
+    byId('recoverCustom').hidden=!snap.canRecover;
     byId('profileCount').textContent=names.length+' / 12';
     const name=byId('profileName').value.trim();
-    byId('saveProfile').textContent=replaceName && name===replaceName?'确认覆盖':'保存';
+    caption(byId('saveProfile'),replaceName && name===replaceName?'确认覆盖':'保存');
     for (const input of byId('profilesPage').querySelectorAll('button,input')) input.disabled=!editable;
     byId('saveProfile').disabled=!editable || !name || (names.length>=12 && !names.includes(name));
     const hint=byId('profileHint');
@@ -89,6 +90,7 @@
     if (e.key==='Enter' && !e.isComposing) {e.preventDefault();byId('saveProfile').click();}
   });
   on('profilesBtn',()=>{profileOrigin='settings';showPage('profilesPage');});
+  on('recoverCustom',()=>{clearConfirm();send('profile',{op:'recover'});});
   on('saveProfile',()=>{
     const name=byId('profileName').value.trim();
     if (!checkIdle() || !name) return;

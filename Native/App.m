@@ -124,7 +124,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     NSString *_profileName, *_lastEventReason;
     int32_t _goals[KZ_MAX_FANS];
     uint32_t _boostLeft, _serial;
-    BOOL _eventActive;
+    BOOL _eventActive, _canRecover;
     BOOL _showHistory, _historyDirty, _testing;
     KzProbe _probe;
     KzDecision _decision;
@@ -557,7 +557,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         @"fans":fans,@"phase":phases[_phase],@"remaining":@(_boostLeft ?: _remaining),
         @"sessionLeft":@(_remaining),@"boostLeft":@(_boostLeft),@"resumeManual":@(!_smart && _boostLeft),
         @"serial":@(_serial),@"machine":_modelID ?: @"",
-        @"profiles":[_profiles valueForKey:@"name"] ?: @[],@"profile":_profileName ?: @"",
+        @"canRecover":@(_canRecover),@"profiles":[_profiles valueForKey:@"name"] ?: @[],@"profile":_profileName ?: @"",
         @"fileHint":_fileHint ?: @"",@"keysHint":_keysHint ?: @"",@"alert":_alert ?: @"",
         @"keys":@([_prefs boolForKey:PrefKeys]),@"wheel":@([_prefs boolForKey:PrefWheel]),
         @"alerts":@([_prefs boolForKey:PrefAlerts]),@"bands":[_prefs arrayForKey:PrefBands] ?: @[],
@@ -758,6 +758,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 
 - (void)refreshProfiles {
     _profiles=profileLibrary(_prefs);
+    _canRecover=canRecoverCustom(_prefs);
     NSDictionary *current=profileSettings(_prefs);
     _profileName=nil;
     for (NSDictionary *item in _profiles) {
@@ -781,6 +782,14 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             [self render];
         });
         return;
+    }
+    if ([op isEqual:@"recover"]) {
+        if (recoverCustom(_prefs)) {
+            _rules=storedRules(_prefs);
+            _fileHint=@"已恢复上次未命名的设置。";
+            [self refreshProfiles];
+        }
+        [self render];return;
     }
     if (!validRuleText(command[@"name"],16)) return;
     NSString *name=[command[@"name"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -810,7 +819,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
              ![settings[PrefRules] count] && _metrics.power==KzNoBattery))) {
             [self report:KZ_INVALID];return;
         }
-        applySettings(_prefs,settings);
+        if (!loadProfile(_prefs,settings)) { [self report:KZ_INVALID];return; }
         _rules=storedRules(_prefs);
         _fileHint=[NSString stringWithFormat:@"已载入“%@”。",name];
         if (enable) {
@@ -955,6 +964,8 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 }
 
 - (void)report:(KzError)issue {
+    // A noncritical UI error or timer must not dismiss a failed recovery.
+    if ((_issue==KZ_RESTORE || _issue==KZ_UNCONFIRMED) && issue!=_issue) { [self render];return; }
     _issue=issue;
     _clearIssue=issue==KZ_RESTORE || issue==KZ_UNCONFIRMED ? 0 : kz_millis()+16000;
     [self render];

@@ -70,6 +70,32 @@ void applySettings(NSUserDefaults *prefs,NSDictionary *settings) {
     for (NSString *key in settings) [prefs setObject:settings[key] forKey:key];
 }
 
+// Loading a template must not silently discard a custom curve or app list.
+// Only the last unnamed configuration stays here. It is never exported.
+static NSString *const previousKey=@"lastCustomCooling";
+BOOL loadProfile(NSUserDefaults *prefs,NSDictionary *settings) {
+    if (!validSettings(settings)) return NO;
+    NSDictionary *old=profileSettings(prefs);
+    if (![old isEqual:settings] && validSettings(old) &&
+        ![[profileLibrary(prefs) valueForKey:@"settings"] containsObject:old])
+        [prefs setObject:old forKey:previousKey];
+    applySettings(prefs,settings);
+    return YES;
+}
+
+BOOL canRecoverCustom(NSUserDefaults *prefs) {
+    return validSettings([prefs dictionaryForKey:previousKey]);
+}
+
+BOOL recoverCustom(NSUserDefaults *prefs) {
+    NSDictionary *saved=[prefs dictionaryForKey:previousKey];
+    if (!validSettings(saved)) return NO;
+    forgetCustom(prefs);
+    return loadProfile(prefs,saved);
+}
+
+void forgetCustom(NSUserDefaults *prefs) { [prefs removeObjectForKey:previousKey]; }
+
 static NSDictionary *example(NSString *name,KzCurve curve,BOOL predict) {
     NSDictionary *values=@{PrefNodes:encodeCurve(curve),PrefBands:@[],PrefRules:@[],
         PrefCurve:@YES,PrefPower:@NO,PrefPredict:@(predict),PrefCooldown:@30,

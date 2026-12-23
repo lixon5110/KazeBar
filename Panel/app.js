@@ -2,6 +2,14 @@
 (() => {
   const byId = id => document.getElementById(id);
   const on = (id, fn) => byId(id).addEventListener('click', fn);
+  // In WebKit, replacing the pressed button's text node during a blur or
+  // sensor refresh can swallow the click between mousedown and mouseup.
+  function caption(node,value) {
+    if (node.textContent===value) return;
+    if (node.childNodes.length===1 && node.firstChild.nodeType===Node.TEXT_NODE)
+      node.firstChild.data=value;
+    else node.textContent=value;
+  }
   const send = (type, fields = {}) => {
     const bridge = window.webkit?.messageHandlers?.kaze;
     if (bridge) bridge.postMessage({type, ...fields});
@@ -25,7 +33,7 @@
     sleep: '睡眠前已停止手动调速。',
     unauthorized: '没有完成管理员授权，风扇设置未更改。',
     integrity: '调速助手缺失或校验失败。请从发布页重新下载并安装 KazeBar。',
-    sensor: '监测数据缺失，已停止手动调速。请重新检测。'
+    sensor: '缺少可靠的温度或转速读数，暂时只能监测。请重新检测。'
   };
   const clamp = (v,a,b) => Math.max(a, Math.min(b,v));
   const safeFan = f => Number.isInteger(f.min) && Number.isInteger(f.max) &&
@@ -118,9 +126,10 @@
     });
     num.addEventListener('blur',()=>{
       editing=-1;
-      if (num.getAttribute('aria-invalid')==='true') num.value=targets[i];
+      const invalid=num.getAttribute('aria-invalid')==='true';
+      if (invalid) num.value=targets[i];
       num.removeAttribute('aria-invalid');
-      refreshButtons();
+      if (invalid) refreshButtons();
     });
     return {gauge,name,live,pointer,rpm,bar,num};
   }
@@ -143,26 +152,26 @@
       byId('phase').textContent=dirty?'手动调速 · 待应用':synced?'手动调速 · 已达目标':'手动调速 · 等待响应';
     }
     byId('apply').disabled = !canControl() || locked() || invalid;
-    byId('apply').textContent = ({
+    caption(byId('apply'),manualPreview?'应用手动转速':({
       authorizing:'等待授权…', starting:'正在调节…', ending:'正在恢复…', active:'更新转速'
-    })[snap.phase] || '应用转速';
-    if (manualPreview) byId('apply').textContent='应用手动转速';
+    })[snap.phase] || '应用转速');
     byId('apply').title=active() || snap.phase==='armed'?'保留原定恢复时间':'需要本次调速的管理员授权';
     byId('manualBtn').disabled=locked() || !canChange();
     byId('resume').disabled=locked() || !canChange();
     byId('automatic').disabled = !['active','armed','authorizing','starting'].includes(snap.phase);
-    byId('automatic').textContent = ['starting','authorizing'].includes(snap.phase)?'取消':'恢复自动';
+    caption(byId('automatic'),['starting','authorizing'].includes(snap.phase)?'取消':'恢复自动');
     byId('link').disabled = !canControl() || locked();
     byId('link').setAttribute('aria-pressed',String(prefs.linked));
-    byId('linkIcon').setAttribute('href',prefs.linked?'#chain':'#separate');
-    byId('linkText').textContent=prefs.linked?'已联动':'独立调节';
+    const link=prefs.linked?'#chain':'#separate';
+    if (byId('linkIcon').getAttribute('href')!==link) byId('linkIcon').setAttribute('href',link);
+    caption(byId('linkText'),prefs.linked?'已联动':'独立调节');
     byId('link').title=prefs.linked?'按各自范围的相同比例调节，点击取消联动':'点击联动所有风扇';
     const running=active() || managed();
     byId('quit').title=running?'恢复自动并退出 (⌘Q)':'退出 KazeBar (⌘Q)';
-    byId('quit').querySelector('span').textContent=running?'恢复并退出':'退出';
-    byId('durationLabel').textContent=running && snap.remaining
+    caption(byId('quit').querySelector('span'),running?'恢复并退出':'退出');
+    caption(byId('durationLabel'),running && snap.remaining
       ? fmtTime(snap.remaining)+(snap.boostLeft && snap.sessionLeft>snap.boostLeft?' 后返回':snap.smart && snap.preset!=='maximum'?' 后停用':' 后恢复')
-      : (prefs.duration/60)+' 分钟后恢复';
+      : (prefs.duration/60)+' 分钟后恢复');
   }
   function renderFans() {
     rows.forEach((r,i)=>{
@@ -192,10 +201,10 @@
   // @settings
   // @preview
   function render(state){
-    const wasActive=active();
+    const wasActive=active(),wasManaged=managed(),wasBoost=!!snap?.boostLeft;
     const wasBusy=locked(),serial=snap?.serial;
     snap=state;
-    if (!snap.smart || snap.serial!==serial || !['active','armed'].includes(snap.phase)) manualPreview=false;
+    if (!snap.smart || wasBoost!==!!snap.boostLeft || snap.serial!==serial || !['active','armed'].includes(snap.phase)) manualPreview=false;
     awaiting=false;
     prefs={visible:snap.visible,showRPM:snap.showRPM,showTemp:!!snap.showTemp,showIcon:snap.showIcon!==false,
       linked:snap.linked,duration:snap.duration,turbo:snap.turbo || 180};
@@ -218,7 +227,11 @@
         }
       }
     }
-    if(active() && !managed() && (!wasActive || wasBusy || serial!==snap.serial) && snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
+    // Expiry of a temporary boost changes the mode without a new command.
+    // Drop any unconfirmed edit and show the manual targets the guard restored.
+    if(active() && !managed() && (!wasActive || wasManaged || wasBusy || serial!==snap.serial) &&
+       snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
+      if (editing>=0) rows[editing]?.num.blur();
       targets=snap.fans.map(f=>f.target);
     }
     byId('monitor').hidden=!n;
@@ -230,10 +243,10 @@
       (snap.eligible!=='ok' && snap.phase==='auto'?snap.eligible:snap.issue);
     let msg=messages[issue] || '';
     const hasRange=snap.fans.every(safeFan);
-    const showControl=(hasRange && !['readOnly','inUse','offline'].includes(snap.eligible)) || active() || locked();
+    const showControl=(hasRange && !['readOnly','inUse','offline','sensor'].includes(snap.eligible)) || active() || locked();
     byId('adjust').hidden=(managed() && !manualPreview) || !showControl;
     byId('apply').hidden=managed() && !manualPreview;
-    byId('manualBtn').hidden=!snap.smart || !!snap.testing || manualPreview || (!active() && snap.phase!=='armed');
+    byId('manualBtn').hidden=!n || !showControl || !snap.smart || !!snap.testing || manualPreview || (!active() && snap.phase!=='armed');
     byId('manualCancel').hidden=!manualPreview;
     byId('actions').hidden=!managed() && ((!n && !active() && !locked()) || !showControl);
     byId('link').hidden=n<2;
@@ -246,7 +259,7 @@
     }
     const phaseLabels={active:snap.testing?'风扇自检':snap.smart?modeTitle():'手动调速',armed:'智能待命 · 系统自动',
       authorizing:'等待系统授权',starting:'正在应用',ending:'正在恢复'};
-    const idleLabel=critical?'待检查':snap.eligible==='inUse'?'其他程序控制':snap.eligible==='readOnly'?'仅监测':snap.eligible==='hot'?'温度保护':'系统自动';
+    const idleLabel=critical?'待检查':snap.eligible==='inUse'?'其他程序控制':['readOnly','sensor'].includes(snap.eligible)?'仅监测':snap.eligible==='hot'?'温度保护':'系统自动';
     byId('phase').textContent=phaseLabels[snap.phase]||idleLabel;
     byId('mode').dataset.kind=critical?'error':locked()?'busy':active()?'manual':'idle';
     byId('degrees').textContent=snap.temp>0?snap.temp+' °C':['热状态正常','轻度热压力','热压力高','热压力严重'][snap.thermal] || '温度未知';

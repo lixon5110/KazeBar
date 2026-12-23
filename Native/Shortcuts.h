@@ -14,3 +14,6 @@ typedef NS_ENUM(NSUInteger,KazeShortcut) {
 @interface KazeWheel : NSView
 @property(nonatomic,copy) void (^onStep)(int step,BOOL second);
 @end
+#ifdef KAZE_SMOKE
+BOOL kz_test_shortcuts(void);
+#endif

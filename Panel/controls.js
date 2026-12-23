@@ -59,7 +59,7 @@
       btn.setAttribute('aria-pressed',String(Number(btn.dataset[key])===(key==='seconds'?prefs.duration:prefs.turbo)));
     });
     const fast=document.querySelector('[data-preset="maximum"]');
-    fast.textContent='极速 '+prefs.turbo/60+'分';
+    caption(fast,'极速 '+prefs.turbo/60+'分');
     fast.title='全速运行 '+prefs.turbo/60+' 分钟。原授权尚未到期时返回之前的方案。';
   }
   function savePrefs() {
@@ -89,7 +89,7 @@
     for (const btn of document.querySelectorAll('[data-preset]')){
       const key=btn.dataset.preset;
       const current=snap.phase==='auto' && !['unconfirmed','restore'].includes(snap.issue) &&
-        !['inUse','readOnly','offline'].includes(snap.eligible)?'system':snap.preset;
+        !['inUse','readOnly','offline','sensor'].includes(snap.eligible)?'system':snap.preset;
       btn.setAttribute('aria-pressed',String(key===current));
       btn.disabled=key==='system'?byId('automatic').disabled:!available || (key==='maximum' && turbo());
     }
@@ -114,7 +114,7 @@
     const nodes=snap.nodes || defaultNodes;
     byId('curveSummary').textContent=snap.curve?
       nodes[0][0]+' °C 起调，'+nodes[3][0]+' °C 全速。降到 '+(nodes[0][0]-4)+' °C 后交还系统。':
-      '仅在匹配应用或启用电源联动时调速。';
+      '可用应用规则、夜间模式或电源联动调速。';
     byId('loadInfo').textContent=loads()+'　负载或温度骤升时提前散热。';
     byId('powerInfo').textContent='接电用性能，电池用节能。'+(['未检测到电池','使用电池','已接电源'][snap.source] || '');
     byId('addRule').disabled=!editable || rules.length>=12;
@@ -148,7 +148,7 @@
     const start=!locked() && canChange() && (snap.curve || snap.night || rules.length || (snap.powerAware && snap.source));
     const arm=byId('arm');
     arm.disabled=snap.smart?snap.phase==='ending':!start;
-    arm.textContent=snap.smart?(turbo()?'停止极速散热':'停用智能调速'):'启用智能调速';
+    caption(arm,snap.smart?(turbo()?'停止极速散热':'停用智能调速'):'启用智能调速');
     const empty=snap.temp<=0?'需要可读取的温度传感器。':!start?'请启用曲线、夜间模式或添加可用规则。':
       '管理员授权后启用 '+(prefs.duration/60)+' 分钟，到时交还系统。';
     byId('ruleStatus').textContent=msg || (snap.smart?policyStatus():snap.testing?'自检结束后可启用。':
@@ -194,15 +194,15 @@
     byId('testHint').textContent=done && issue!=='ok'?(messages[issue] || '响应检查未完成。'):
       '请在热状态正常、温度低于 65 °C 时运行。需要本次管理员授权。';
     const btn=byId('startTest');
-    btn.textContent=run?'取消自检并恢复自动':done?'重新自检':'开始自检';
+    caption(btn,run?'取消自检并恢复自动':done?'重新自检':'开始自检');
     btn.disabled=run?snap.phase==='ending':!available;
   }
   let copyTimer;
   window.kazeCopied=success=>{
     const button=byId('copyProbe');
-    button.textContent=success?'已复制':'复制失败';
+    caption(button,success?'已复制':'复制失败');
     clearTimeout(copyTimer);
-    copyTimer=setTimeout(()=>button.textContent='复制结果',1800);
+    copyTimer=setTimeout(()=>caption(button,'复制结果'),1800);
   };
   on('copyProbe',()=>send('copyProbe'));
   on('testBtn',()=>showPage('testPage'));

@@ -82,3 +82,42 @@ static OSStatus dispatchHotKey(EventHandlerCallRef next,EventRef event,void *con
     if (self.onStep) self.onStep(dy>0?1:-1,(event.modifierFlags & NSEventModifierFlagOption)!=0);
 }
 @end
+
+#ifdef KAZE_SMOKE
+// Dispatch test events only inside TestPanel. Do not generate system-wide
+// keyboard input or move the pointer on the build machine.
+BOOL kz_test_shortcuts(void) {
+    KazeKeys *keys=[KazeKeys new];
+    __block NSUInteger seen=0;
+    if (![keys enable:^(KazeShortcut key) { seen=seen*10+key; }]) return NO;
+    for (UInt32 index=1;index<=4;index++) {
+        EventHotKeyID chord={signature,index};
+        for (int phase=0;phase<3;phase++) {
+            EventRef event=NULL;
+            UInt32 type=phase==2 ? kEventHotKeyReleased : kEventHotKeyPressed;
+            if (CreateEvent(NULL,kEventClassKeyboard,type,GetCurrentEventTime(),kEventAttributeNone,&event)!=noErr)
+                return NO;
+            OSStatus status=SetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,sizeof(chord),&chord);
+            if (status==noErr) status=SendEventToEventTarget(event,GetApplicationEventTarget());
+            ReleaseEvent(event);
+            if (status!=noErr) return NO;
+        }
+    }
+    [keys disable];
+    if (seen!=1234) return NO;
+    KazeWheel *wheel=[[KazeWheel alloc] initWithFrame:NSMakeRect(0,0,30,22)];
+    __block int steps=0;
+    wheel.onStep=^(int step,BOOL second) { steps+=second?step*10:step; };
+    for (int i=0;i<3;i++) {
+        CGEventRef event=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitLine,1,i==2?-2:2);
+        if (!event) return NO;
+        CGEventSetTimestamp(event,i==0?4000000000ULL:i==1?4100000000ULL:5000000000ULL);
+        if (i==2) CGEventSetFlags(event,kCGEventFlagMaskAlternate);
+        NSEvent *input=[NSEvent eventWithCGEvent:event];
+        [wheel scrollWheel:input];
+        CFRelease(event);
+        if (steps!=(i==2?-9:1)) return NO;
+    }
+    return YES;
+}
+#endif

@@ -43,6 +43,12 @@
     extra=file.mutableCopy;
     extra[@"profiles"]=@[file[@"profiles"][0],file[@"profiles"][0]];
     if (importSettings([NSJSONSerialization dataWithJSONObject:extra options:0 error:NULL])) exit(36);
+    NSDictionary *custom=profileSettings(temp);
+    NSArray *examples=profileLibrary(temp);
+    if (!loadProfile(temp,examples[0][@"settings"]) || !canRecoverCustom(temp) ||
+        !loadProfile(temp,examples[2][@"settings"]) || !recoverCustom(temp) ||
+        ![profileSettings(temp) isEqual:custom] || canRecoverCustom(temp)) exit(43);
+    puts("PASS custom settings: restoring unnamed preferences after two switches");
     puts("PASS config: app rule migration, JSON round trip, corrupt, duplicate, extra, oversized and invalid values");
     [temp removePersistentDomainForName:@"io.github.lixon5110.KazeBar.TestSettings"];
     KazeHistory *history=[KazeHistory new];
@@ -75,6 +81,8 @@
     if (actual.cpu!=-1 || actual.gpu>100 || actual.gpu< -1) exit(23);
     actual=kz_metrics(&meter);
     if (actual.cpu>100 || actual.cpu< -1 || actual.power>KzOnAC) exit(24);
+    if (!kz_test_shortcuts()) exit(44);
+    puts("PASS native shortcuts: registered and released four chords, duplicate suppression and local wheel steps");
     puts("PASS native settings: rule migration, preference validation, metrics and rolling history");
 }
 
@@ -331,6 +339,19 @@
                 }
                 if (!fixture.bundleIdentifier.length) exit(14);
                 NSString *appID=fixture.bundleIdentifier;
+                _rules=@[@{@"id":appID,@"name":@"测试应用",@"mode":@"maximum",@"when":@"busy"}];
+                _loadGate=(KzLoadGate){0};
+                KzSignals qualified=[self currentSignals];
+                if (qualified.app!=KZ_NONE || _matchedApp) exit(45);
+                _loadGate=(KzLoadGate){.ready=true,.high=true,.last=kz_millis()};
+                qualified=[self currentSignals];
+                if (qualified.app!=KZ_MAXIMUM || !_matchedApp) exit(46);
+                _loadGate.last-=5000;
+                qualified=[self currentSignals];
+                if (qualified.app!=KZ_NONE || _matchedApp) exit(47);
+                _loadGate=(KzLoadGate){0};
+                puts("PASS native smart triggers: running app, load gate and stale sample");
+
                 _rules=@[@{@"id":appID,@"name":@"系统",@"mode":@"system"},
                          @{@"id":appID,@"name":@"性能",@"mode":@"performance"},
                          @{@"id":appID,@"name":@"测试应用",@"mode":@"maximum"}];
