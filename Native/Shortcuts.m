@@ -89,6 +89,15 @@ static OSStatus dispatchHotKey(EventHandlerCallRef next,EventRef event,void *con
 BOOL kz_test_shortcuts(void) {
     KazeKeys *keys=[KazeKeys new];
     __block NSUInteger seen=0;
+    // Reserve the third chord in this process. A failed enable must release
+    // the first two and remove its handler, so an immediate retry works.
+    EventHotKeyRef reserved=NULL;
+    const EventHotKeyID other={'KzTs',9};
+    if (RegisterEventHotKey(kVK_ANSI_T,controlKey|optionKey|cmdKey,other,
+            GetApplicationEventTarget(),kEventHotKeyExclusive,&reserved)!=noErr) return NO;
+    BOOL collided=[keys enable:^(KazeShortcut key){ seen+=key; }];
+    OSStatus cleared=UnregisterEventHotKey(reserved);
+    if (collided || cleared!=noErr) return NO;
     if (![keys enable:^(KazeShortcut key) { seen=seen*10+key; }]) return NO;
     for (UInt32 index=1;index<=4;index++) {
         EventHotKeyID chord={signature,index};

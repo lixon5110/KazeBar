@@ -182,6 +182,20 @@ def exercise(browser, scheme, n):
     click('#eventsList li:last-child button')
     assert el('[data-period="60"]').get_attribute('aria-pressed')=='true'
     assert '1950' in el('#historyRPM').inner_text()
+    # A gap after sleep must not pair an old event with today's latest RPM.
+    sparse=data[:1]+data[12:]
+    event=[[start+32000,'睡眠前的提速']]
+    show(history=sparse,events=event)
+    click('#eventsBtn')
+    click('#eventsList li:first-child button')
+    assert '没有采样' in el('#historyStatus').inner_text()
+    show(history=sparse,events=event)
+    assert el('#historyRPM').inner_text()=='—',el('#historyRPM').inner_text()
+    assert '没有采样' in el('#historyStatus').inner_text()
+    show(history=data,events=event)
+    assert '1956' in el('#historyRPM').inner_text(),el('#historyRPM').inner_text()
+    show(history=data[12:],events=[])
+    assert '睡眠前' not in el('#lastEvent').inner_text()
     click('#eventsBtn')
     show(history=data,events=[[start+1000*i,str(i)] for i in range(3600)])
     assert el('#eventsList li').count()==81

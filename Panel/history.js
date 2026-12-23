@@ -1,5 +1,5 @@
   let historyData=[],historyIndex=null,period=5,series=[];
-  let eventData=[],graphEnd=0,shownEvent='';
+  let eventData=[],graphEnd=0,shownEvent=null;
   const plotX=ms=>41+272*(1-(graphEnd-ms)/(period*60000));
   function timeLabel(timestamp,full=false) {
     const d=new Date(timestamp);
@@ -71,17 +71,31 @@
     graph(byId('tempPlot'),[1],floor,ceiling,series,plotX,eventData);
     const keys=Array.from({length:count},(_,i)=>i+2);
     graph(byId('rpmPlot'),keys,0,Math.max(1000,Math.ceil(peak/1000)*1000),series,plotX,eventData);
-    if (prior) {
+    // Keep the selected event tied to this part of the graph on every refresh.
+    // Sleep or missing sensors can leave a hole around an otherwise valid event.
+    if (shownEvent && (shownEvent[0]<end-period*60000 ||
+        !eventData.some(e=>e[0]===shownEvent[0] && e[1]===shownEvent[1]))) {
+      shownEvent=null;
+      historyIndex=null;
+    } else if (shownEvent) {
+      let distance=12001;
+      historyIndex=null;
+      series.forEach((point,i)=>{
+        const delta=Math.abs(point[0]-shownEvent[0]);
+        if (delta<distance) {distance=delta;historyIndex=i;}
+      });
+    } else if (prior) {
       const idx=series.findIndex(point=>point[0]===prior);
       historyIndex=idx>=0?idx:null;
     } else historyIndex=null;
     showSample();
   }
   function showSample(){
-    const row=series[historyIndex ?? series.length-1];
+    const missing=shownEvent && historyIndex===null;
+    const row=missing?null:series[historyIndex ?? series.length-1];
     const t=row?.[1];
-    const latest=historyIndex===null ? eventData.at(-1) : eventData.filter(e=>e[0]<=(row?.[0] || 0)).at(-1);
-    const current=shownEvent || (latest?timeLabel(latest[0],true)+'  '+latest[1]:'');
+    const latest=shownEvent || (historyIndex===null ? eventData.at(-1) : eventData.filter(e=>e[0]<=(row?.[0] || 0)).at(-1));
+    const current=latest?timeLabel(latest[0],true)+'  '+latest[1]:'';
     byId('lastEvent').textContent=current || '查看散热事件';
     byId('lastEvent').title=current || '查看散热事件';
     byId('historyTemp').textContent=t>0?t+' °C':'—';
@@ -95,7 +109,7 @@
       el(value,'span','','RPM');
     } else value.textContent='—';
     for (const id of ['tempPlot','rpmPlot']) byId(id).mark(row);
-    byId('historyStatus').textContent=!row?'等待采样…':series.length===1?'已记录第一笔数据，正在等待下一次采样。':
+    byId('historyStatus').textContent=missing?'这个时刻附近没有采样。':!row?'等待采样…':series.length===1?'已记录第一笔数据，正在等待下一次采样。':
       timeLabel(row[0],true)+(historyIndex===null?'　移动指针查看各时刻读数':'　使用左右键查看相邻读数');
   }
   function hoverHistory(e) {
@@ -107,23 +121,23 @@
     for(let i=1;i<series.length;i++) {
       if(Math.abs(x-plotX(series[i][0]))<Math.abs(x-plotX(series[nearest][0]))) nearest=i;
     }
-    historyIndex=nearest;shownEvent='';showSample();
+    historyIndex=nearest;shownEvent=null;showSample();
   }
   byId('plots').addEventListener('pointermove',hoverHistory);
-  byId('plots').addEventListener('pointerleave',()=>{historyIndex=null;shownEvent='';showSample();});
+  byId('plots').addEventListener('pointerleave',()=>{historyIndex=null;shownEvent=null;showSample();});
   byId('plots').addEventListener('keydown',e=>{
     if(!series.length || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
     e.preventDefault();
-    shownEvent='';historyIndex=clamp((historyIndex ?? series.length-1)+(e.key==='ArrowLeft'?-1:1),0,series.length-1);
+    shownEvent=null;historyIndex=clamp((historyIndex ?? series.length-1)+(e.key==='ArrowLeft'?-1:1),0,series.length-1);
     showSample();
   });
   document.querySelectorAll('[data-period]').forEach(btn=>btn.addEventListener('click',()=>{
-    period=Number(btn.dataset.period);historyIndex=null;shownEvent='';plotHistory();
+    period=Number(btn.dataset.period);historyIndex=null;shownEvent=null;plotHistory();
   }));
   let renderedEvents='',eventLimit=80;
   function renderEvents(){
     const events=byId('eventsList');
-    const key=JSON.stringify([eventLimit,eventData.length,eventData.at(-1)]);
+    const key=JSON.stringify([eventLimit,eventData.slice(-eventLimit-1)]);
     if (key===renderedEvents) return;
     renderedEvents=key;
     events.replaceChildren();
@@ -136,19 +150,8 @@
       button.addEventListener('click',()=>{
         const last=Math.max(historyData.at(-1)?.[0] || 0,eventData.at(-1)?.[0] || 0);
         if (at<last-period*60000) period=60;
-        shownEvent=timeLabel(at,true)+'  '+title;
+        shownEvent=[at,title];
         showPage('historyPage');
-        let best=null;
-        for (let i=0;i<series.length;i++) {
-          const delta=Math.abs(series[i][0]-at);
-          if (delta<=12000 && (best===null || delta<Math.abs(series[best][0]-at))) best=i;
-        }
-        historyIndex=best;showSample();
-        if (best===null) {
-          byId('historyStatus').textContent='这个时刻附近没有采样。';
-          byId('historyTemp').textContent=byId('historyRPM').textContent='—';
-          for (const id of ['tempPlot','rpmPlot']) byId(id).mark(null);
-        }
         byId('plots').focus({preventScroll:true});
       });
     }

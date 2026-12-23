@@ -82,7 +82,7 @@
     actual=kz_metrics(&meter);
     if (actual.cpu>100 || actual.cpu< -1 || actual.power>KzOnAC) exit(24);
     if (!kz_test_shortcuts()) exit(44);
-    puts("PASS native shortcuts: registered and released four chords, duplicate suppression and local wheel steps");
+    puts("PASS native shortcuts: conflict rollback, retry, four chords, duplicate suppression and local wheel steps");
     puts("PASS native settings: rule migration, preference validation, metrics and rolling history");
 }
 
@@ -171,6 +171,15 @@
         [self configureStatus];
         if (!_item.button || !_item.button.image.template) exit(6);
         puts("PASS AppKit: accessory, close, hide icon, reopen and restore icon");
+        [self profileCommand:@{@"op":@"save",@"name":@"工作"}];
+        if (_profiles.count!=5 || ![_profileName isEqual:@"工作"]) exit(50);
+        [self profileCommand:@{@"op":@"load",@"name":@"游戏"}];
+        if (![_profileName isEqual:@"游戏"] || _rules.count) exit(51);
+        [self profileCommand:@{@"op":@"load",@"name":@"工作"}];
+        if (![_profileName isEqual:@"工作"]) exit(52);
+        [self profileCommand:@{@"op":@"delete",@"name":@"工作"}];
+        if (_profiles.count!=4 || _phase!=Idle || _peer!=-1) exit(53);
+        puts("PASS native named profiles: save, load and delete without starting control");
         _rules=@[];
         _probe=(KzProbe){0};
         [_prefs setInteger:0 forKey:PrefCooldown];
@@ -350,6 +359,21 @@
                 qualified=[self currentSignals];
                 if (qualified.app!=KZ_NONE || _matchedApp) exit(47);
                 _loadGate=(KzLoadGate){0};
+                NSString *frontID=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
+                if (frontID.length) {
+                    _rules=@[@{@"id":frontID,@"name":@"前台",@"mode":@"performance",@"when":@"front"}];
+                    qualified=[self currentSignals];
+                    if (qualified.app!=KZ_PERFORMANCE || ![_matchedApp isEqual:@"前台"]) exit(48);
+                    for (NSRunningApplication *other in NSWorkspace.sharedWorkspace.runningApplications) {
+                        NSString *otherID=other.bundleIdentifier;
+                        if (!otherID.length || other.terminated || [otherID isEqual:frontID]) continue;
+                        _rules=@[@{@"id":otherID,@"name":@"后台",@"mode":@"maximum",@"when":@"front"}];
+                        qualified=[self currentSignals];
+                        if (qualified.app!=KZ_NONE || _matchedApp) exit(49);
+                        puts("PASS native foreground rule: frontmost app matched, background app ignored");
+                        break;
+                    }
+                }
                 puts("PASS native smart triggers: running app, load gate and stale sample");
 
                 _rules=@[@{@"id":appID,@"name":@"系统",@"mode":@"system"},

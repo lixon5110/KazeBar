@@ -24,7 +24,7 @@
     if (historic(previous) && !historic(page)) send('history',{shown:false});
     if (page==='historyPage') {
       if (!historic(previous)) {
-        historyData=[];eventData=[];historyIndex=null;shownEvent='';
+        historyData=[];eventData=[];historyIndex=null;shownEvent=null;
         send('history',{shown:true});
       }
       plotHistory();
