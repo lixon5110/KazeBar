@@ -16,6 +16,19 @@
     KzPlan plan=coolingPlan(temp,KZ_PERFORMANCE);
     if (!kz_plan_valid(&plan) || plan.profile!=KZ_PERFORMANCE) exit(19);
     if (![rules[0][@"when"] isEqual:@"running"]) exit(29);
+    NSArray *cases=@[
+        @{@"id":@"editor",@"name":@"剪辑",@"mode":@"performance",@"when":@"front"},
+        @{@"id":@"render",@"name":@"渲染",@"mode":@"maximum",@"when":@"busy"},
+        @{@"id":@"office",@"name":@"办公",@"mode":@"system",@"when":@"running"}];
+    NSSet *pair=[NSSet setWithObjects:@"editor",@"render",nil];
+    NSSet *all=[pair setByAddingObject:@"office"];
+    if (matchingRule(cases,pair,nil,NO) || matchingRule(cases,pair,@"render",NO) ||
+        matchingRule(cases,[NSSet set],@"editor",YES) ||
+        matchingRule(cases,all,@"editor",NO)!=cases[0] ||
+        matchingRule(cases,all,@"editor",YES)!=cases[1] ||
+        matchingRule(cases,all,@"other",NO)!=cases[2] ||
+        matchingRule(cases,all,nil,YES)!=cases[1]) exit(54);
+    puts("PASS foreground fixtures: missing, inactive, foreground, busy and simultaneous rules");
     [temp setObject:rules forKey:PrefRules];
     [temp setObject:@[@[@2800,@3100],@[@3500,@3800]] forKey:PrefBands];
     [temp setBool:YES forKey:PrefNight];
@@ -175,11 +188,20 @@
         if (_profiles.count!=5 || ![_profileName isEqual:@"工作"]) exit(50);
         [self profileCommand:@{@"op":@"load",@"name":@"游戏"}];
         if (![_profileName isEqual:@"游戏"] || _rules.count) exit(51);
+        [self profileCommand:@{@"op":@"save",@"name":@"游戏副本"}];
+        [self refreshProfiles];
+        if (![_profileName isEqual:@"游戏副本"] || _profiles.count!=6) exit(55);
+        [self profileCommand:@{@"op":@"load",@"name":@"游戏"}];
+        if (![_profileName isEqual:@"游戏"]) exit(56);
+        [self profileCommand:@{@"op":@"load",@"name":@"游戏副本"}];
+        if (![_profileName isEqual:@"游戏副本"]) exit(57);
+        [self profileCommand:@{@"op":@"delete",@"name":@"游戏副本"}];
+        if (![_profileName isEqual:@"游戏"]) exit(58);
         [self profileCommand:@{@"op":@"load",@"name":@"工作"}];
         if (![_profileName isEqual:@"工作"]) exit(52);
         [self profileCommand:@{@"op":@"delete",@"name":@"工作"}];
         if (_profiles.count!=4 || _phase!=Idle || _peer!=-1) exit(53);
-        puts("PASS native named profiles: save, load and delete without starting control");
+        puts("PASS native named profiles: save, load, preserve duplicate-curve selections and delete without control");
         _rules=@[];
         _probe=(KzProbe){0};
         [_prefs setInteger:0 forKey:PrefCooldown];
@@ -359,21 +381,6 @@
                 qualified=[self currentSignals];
                 if (qualified.app!=KZ_NONE || _matchedApp) exit(47);
                 _loadGate=(KzLoadGate){0};
-                NSString *frontID=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
-                if (frontID.length) {
-                    _rules=@[@{@"id":frontID,@"name":@"前台",@"mode":@"performance",@"when":@"front"}];
-                    qualified=[self currentSignals];
-                    if (qualified.app!=KZ_PERFORMANCE || ![_matchedApp isEqual:@"前台"]) exit(48);
-                    for (NSRunningApplication *other in NSWorkspace.sharedWorkspace.runningApplications) {
-                        NSString *otherID=other.bundleIdentifier;
-                        if (!otherID.length || other.terminated || [otherID isEqual:frontID]) continue;
-                        _rules=@[@{@"id":otherID,@"name":@"后台",@"mode":@"maximum",@"when":@"front"}];
-                        qualified=[self currentSignals];
-                        if (qualified.app!=KZ_NONE || _matchedApp) exit(49);
-                        puts("PASS native foreground rule: frontmost app matched, background app ignored");
-                        break;
-                    }
-                }
                 puts("PASS native smart triggers: running app, load gate and stale sample");
 
                 _rules=@[@{@"id":appID,@"name":@"系统",@"mode":@"system"},

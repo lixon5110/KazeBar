@@ -63,6 +63,7 @@ void presentProfileFile(NSWindow *parent,NSUserDefaults *prefs,BOOL importing,
         [confirm beginSheetModalForWindow:parent completionHandler:^(NSModalResponse choice) {
             if (choice!=NSAlertSecondButtonReturn) { completion(nil,NO);return; }
             forgetCustom(prefs);
+            [prefs removeObjectForKey:PrefSelection];
             applySettings(prefs,file[@"current"]);
             [prefs setObject:file[@"profiles"] forKey:PrefProfiles];
             [prefs setObject:file[@"duration"] forKey:PrefDuration];

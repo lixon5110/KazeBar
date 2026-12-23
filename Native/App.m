@@ -508,7 +508,10 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             case KZ_RISE: cause=@"温度骤升";break;
             case KZ_COOLDOWN: cause=@"延时散热";break;
             case KZ_NIGHT: cause=@"夜间模式";break;
-            default: cause=reply.decision.profile==KZ_PERFORMANCE?@"性能曲线":@"均衡曲线";break;
+            default:
+                cause=!(_wanted.plan.flags & KZ_CURVE)?@"智能调速":
+                    reply.decision.profile==KZ_PERFORMANCE?@"性能曲线":@"均衡曲线";
+                break;
         }
     }
     BOOL active=reply.state==KZ_ACTIVE;
@@ -645,16 +648,9 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         NSString *front=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
         uint64_t now=kz_millis();
         BOOL busy=_loadGate.high && now>=_loadGate.last && now-_loadGate.last<=3500;
-        for (NSDictionary *rule in _rules) {
-            if (![running containsObject:rule[@"id"]]) continue;
-            if ([rule[@"when"] isEqual:@"front"] && ![rule[@"id"] isEqual:front]) continue;
-            if ([rule[@"when"] isEqual:@"busy"] && !busy) continue;
-            KzProfile profile=ruleProfile(rule[@"mode"] ?: @"maximum");
-            if (profile>signals.app) {
-                signals.app=profile;
-                match=rule[@"name"];
-            }
-        }
+        NSDictionary *chosen=matchingRule(_rules,running,front,busy);
+        signals.app=ruleProfile(chosen[@"mode"]);
+        match=chosen[@"name"];
     }
     _matchedApp=match;
     return signals;
@@ -760,10 +756,16 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     _profiles=profileLibrary(_prefs);
     _canRecover=canRecoverCustom(_prefs);
     NSDictionary *current=profileSettings(_prefs);
+    // Two names can legitimately share a curve (e.g. a saved copy of a
+    // template). Preserve which one was selected, including across launches.
+    NSString *selection=[_prefs stringForKey:PrefSelection];
     _profileName=nil;
     for (NSDictionary *item in _profiles) {
-        if ([item[@"settings"] isEqual:current]) { _profileName=item[@"name"];break; }
+        if (![item[@"settings"] isEqual:current]) continue;
+        if (!_profileName || [item[@"name"] isEqual:selection]) _profileName=item[@"name"];
     }
+    if (_profileName && ![_profileName isEqual:selection]) [_prefs setObject:_profileName forKey:PrefSelection];
+    if (!_profileName && selection) [_prefs removeObjectForKey:PrefSelection];
 }
 
 - (void)profileCommand:(NSDictionary *)command {
@@ -805,6 +807,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             NSDictionary *entry=@{@"name":name,@"settings":current};
             if (index==NSNotFound) [items addObject:entry]; else items[index]=entry;
             [_prefs setObject:items forKey:PrefProfiles];
+            [_prefs setObject:name forKey:PrefSelection];
             _fileHint=[NSString stringWithFormat:@"已保存“%@”。",name];
         }
     } else if (index!=NSNotFound && [op isEqual:@"delete"]) {
@@ -820,6 +823,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             [self report:KZ_INVALID];return;
         }
         if (!loadProfile(_prefs,settings)) { [self report:KZ_INVALID];return; }
+        [_prefs setObject:name forKey:PrefSelection];
         _rules=storedRules(_prefs);
         _fileHint=[NSString stringWithFormat:@"已载入“%@”。",name];
         if (enable) {

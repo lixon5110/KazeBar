@@ -3,7 +3,7 @@ CFLAGS ?= -O2
 WARN = -Wall -Wextra -Werror -pedantic
 BUILD = .build
 .PHONY: test core session smc delayed policy ui mac
-test: core session smc delayed policy features
+test: core session smc delayed policy features stress
 core:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Tests/FanTests.c -o $(BUILD)/core
@@ -36,3 +36,9 @@ features:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Core/Policy.c Core/Features.c Tests/FeatureTests.c -o $(BUILD)/features
 	$(BUILD)/features
+
+.PHONY: stress
+stress:
+	@mkdir -p $(BUILD)
+	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Core/Policy.c Core/Features.c Tests/StressTests.c -o $(BUILD)/stress
+	$(BUILD)/stress

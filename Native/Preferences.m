@@ -74,6 +74,25 @@ KzProfile ruleProfile(NSString *name) {
     return KZ_NONE;
 }
 
+// Keep foreground, load and priority decisions independent of the workspace.
+// A missing frontmost app must never turn a foreground rule into a launch rule.
+NSDictionary *matchingRule(NSArray *rules, NSSet<NSString *> *running, NSString *front, BOOL busy) {
+    NSDictionary *best=nil;
+    KzProfile highest=KZ_NONE;
+    for (NSDictionary *rule in rules) {
+        NSString *identifier=rule[@"id"];
+        if (![running containsObject:identifier]) continue;
+        if ([rule[@"when"] isEqual:@"front"] && ![identifier isEqual:front]) continue;
+        if ([rule[@"when"] isEqual:@"busy"] && !busy) continue;
+        KzProfile profile=ruleProfile(rule[@"mode"]);
+        if (profile>highest) {
+            best=rule;
+            highest=profile;
+        }
+    }
+    return best;
+}
+
 NSString *profileName(KzProfile profile) {
     NSArray *names=@[@"",@"system",@"eco",@"balanced",@"performance",@"maximum"];
     return (unsigned)profile<names.count ? names[profile] : @"";
