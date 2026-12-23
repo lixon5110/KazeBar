@@ -1,11 +1,12 @@
   let historyData=[],historyIndex=null,period=5,series=[];
-  const plotX=ms=>41+272*(1-(series.at(-1)[0]-ms)/(period*60000));
+  let eventData=[],graphEnd=0,shownEvent='';
+  const plotX=ms=>41+272*(1-(graphEnd-ms)/(period*60000));
   function timeLabel(timestamp,full=false) {
     const d=new Date(timestamp);
     return [d.getHours(),d.getMinutes(),...(full?[d.getSeconds()]:[])].map(v=>String(v).padStart(2,'0')).join(':');
   }
   const validMetric=(value,key)=>Number.isFinite(value) && value>=(key===1?1:0);
-  function graph(svg,keys,bottom,top) {
+  function graph(svg,keys,bottom,top,points=series,xAt=plotX,events=[]) {
     svg.replaceChildren();
     const y=v=>108-99*(v-bottom)/(top-bottom);
     for (let i=0;i<=2;i++) {
@@ -13,15 +14,23 @@
       shape(svg,'path',{class:'grid',d:'M41 '+y(value)+'H313'});
       chartText(svg,34,y(value)+4,Math.round(value));
     }
+    let lastX=-20;
+    for (const [at,label] of events) {
+      const x=xAt(at);
+      if (x<41 || x>313 || x-lastX<2) continue;
+      const marker=shape(svg,'path',{class:'event-tick',d:'M'+x.toFixed(1)+' 8V109'});
+      shape(marker,'title',{}).textContent=timeLabel(at,true)+' '+label;
+      lastX=x;
+    }
     let found=false;
     keys.forEach((key,j)=>{
       let path='',last=null;
       const color=j%2?'second-line':'';
-      for (const point of series) {
+      for (const point of points) {
         if (!validMetric(point[key],key)) {last=null;continue;}
         found=true;
         const start=!last || point[0]-last>12000;
-        const x=plotX(point[0]),v=y(point[key]);
+        const x=xAt(point[0]),v=y(point[key]);
         path+=(start?'M':'L')+x.toFixed(1)+' '+v.toFixed(1);
         if (start) shape(svg,'circle',{cx:x,cy:v,r:1.7,class:'sample '+color});
         last=point[0];
@@ -35,7 +44,7 @@
     svg.mark=point=>{
       cursor.style.display=point?'':'none';
       if (!point) return;
-      cursor.setAttribute('transform','translate('+plotX(point[0])+',0)');
+      cursor.setAttribute('transform','translate('+xAt(point[0])+',0)');
       keys.forEach((key,j)=>{
         const marker=cursor.children[j+1];
         marker.style.display=validMetric(point[key],key)?'':'none';
@@ -44,7 +53,9 @@
     };
   }
   function plotHistory(){
-    const end=historyData.at(-1)?.[0] || Date.now();
+    const end=Math.max(historyData.at(-1)?.[0] || 0,eventData.at(-1)?.[0] || 0) || Date.now();
+    graphEnd=end;
+    const prior=series[historyIndex]?.[0];
     series=historyData.filter(p=>p[0]>=end-period*60000 && p[0]<=end);
     document.querySelectorAll('[data-period]').forEach(btn=>btn.setAttribute('aria-pressed',String(+btn.dataset.period===period)));
     const times=byId('historyTimes').children;
@@ -57,15 +68,22 @@
     }
     const floor=max?Math.max(0,Math.floor((min-3)/10)*10):30;
     const ceiling=Math.max(floor+20,Math.ceil((max+3)/10)*10);
-    graph(byId('tempPlot'),[1],floor,ceiling);
+    graph(byId('tempPlot'),[1],floor,ceiling,series,plotX,eventData);
     const keys=Array.from({length:count},(_,i)=>i+2);
-    graph(byId('rpmPlot'),keys,0,Math.max(1000,Math.ceil(peak/1000)*1000));
-    if (historyIndex!==null) historyIndex=clamp(historyIndex,0,series.length-1);
+    graph(byId('rpmPlot'),keys,0,Math.max(1000,Math.ceil(peak/1000)*1000),series,plotX,eventData);
+    if (prior) {
+      const idx=series.findIndex(point=>point[0]===prior);
+      historyIndex=idx>=0?idx:null;
+    } else historyIndex=null;
     showSample();
   }
   function showSample(){
     const row=series[historyIndex ?? series.length-1];
     const t=row?.[1];
+    const latest=historyIndex===null ? eventData.at(-1) : eventData.filter(e=>e[0]<=(row?.[0] || 0)).at(-1);
+    const current=shownEvent || (latest?timeLabel(latest[0],true)+'  '+latest[1]:'');
+    byId('lastEvent').textContent=current || '查看散热事件';
+    byId('lastEvent').title=current || '查看散热事件';
     byId('historyTemp').textContent=t>0?t+' °C':'—';
     const value=byId('historyRPM');
     value.replaceChildren();
@@ -89,16 +107,54 @@
     for(let i=1;i<series.length;i++) {
       if(Math.abs(x-plotX(series[i][0]))<Math.abs(x-plotX(series[nearest][0]))) nearest=i;
     }
-    historyIndex=nearest;showSample();
+    historyIndex=nearest;shownEvent='';showSample();
   }
   byId('plots').addEventListener('pointermove',hoverHistory);
-  byId('plots').addEventListener('pointerleave',()=>{historyIndex=null;showSample();});
+  byId('plots').addEventListener('pointerleave',()=>{historyIndex=null;shownEvent='';showSample();});
   byId('plots').addEventListener('keydown',e=>{
     if(!series.length || !['ArrowLeft','ArrowRight'].includes(e.key)) return;
     e.preventDefault();
-    historyIndex=clamp((historyIndex ?? series.length-1)+(e.key==='ArrowLeft'?-1:1),0,series.length-1);
+    shownEvent='';historyIndex=clamp((historyIndex ?? series.length-1)+(e.key==='ArrowLeft'?-1:1),0,series.length-1);
     showSample();
   });
   document.querySelectorAll('[data-period]').forEach(btn=>btn.addEventListener('click',()=>{
-    period=Number(btn.dataset.period);historyIndex=null;plotHistory();
+    period=Number(btn.dataset.period);historyIndex=null;shownEvent='';plotHistory();
   }));
+  let renderedEvents='',eventLimit=80;
+  function renderEvents(){
+    const events=byId('eventsList');
+    const key=JSON.stringify([eventLimit,eventData.length,eventData.at(-1)]);
+    if (key===renderedEvents) return;
+    renderedEvents=key;
+    events.replaceChildren();
+    byId('noEvents').hidden=!!eventData.length;
+    for (const [at,title] of eventData.slice(-eventLimit).reverse()) {
+      const row=el(events,'li');
+      const button=el(row,'button');
+      el(button,'time','',timeLabel(at,true));
+      el(button,'span','',title);
+      button.addEventListener('click',()=>{
+        const last=Math.max(historyData.at(-1)?.[0] || 0,eventData.at(-1)?.[0] || 0);
+        if (at<last-period*60000) period=60;
+        shownEvent=timeLabel(at,true)+'  '+title;
+        showPage('historyPage');
+        let best=null;
+        for (let i=0;i<series.length;i++) {
+          const delta=Math.abs(series[i][0]-at);
+          if (delta<=12000 && (best===null || delta<Math.abs(series[best][0]-at))) best=i;
+        }
+        historyIndex=best;showSample();
+        if (best===null) {
+          byId('historyStatus').textContent='这个时刻附近没有采样。';
+          byId('historyTemp').textContent=byId('historyRPM').textContent='—';
+          for (const id of ['tempPlot','rpmPlot']) byId(id).mark(null);
+        }
+        byId('plots').focus({preventScroll:true});
+      });
+    }
+    if (eventData.length>eventLimit) {
+      const more=el(el(events,'li'),'button','','查看更早记录');
+      more.addEventListener('click',()=>{eventLimit+=80;renderEvents();});
+    }
+  }
+  on('eventsBtn',()=>{eventLimit=80;showPage('eventsPage');});

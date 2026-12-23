@@ -368,6 +368,125 @@ static void ramp(Harness *h, bool arm, int n, int a, int b, int spike) {
     CHECK(false);
 }
 
+static KzReply change(Harness *h,KzRequest req,KzState expected) {
+    CHECK(kz_send(h->client,&req,sizeof(req)));
+    KzReply r=expect(h,KZ_STARTING);
+    CHECK(r.serial==req.serial);
+    do {
+        size_t have=0;
+        for (;;) {
+            struct pollfd fd={.fd=h->client,.events=POLLIN};
+            CHECK(poll(&fd,1,2500)>0);
+            int rc=kz_receive(h->client,&r,sizeof(r),&have);
+            CHECK(rc>=0);
+            if (rc==1) break;
+        }
+        CHECK(r.serial==req.serial);
+    } while (r.state==KZ_STARTING);
+    CHECK(r.state==(uint32_t)expected);
+    return r;
+}
+
+static void switches(Harness *h,bool arm,int n) {
+    KzRequest smart={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=1800,.serial=11,
+        .plan={.flags=KZ_CURVE,.profile=KZ_PERFORMANCE,.curve=kz_default_curve()}};
+    KzRequest boost={.protocol=KZ_PROTOCOL,.action=KZ_TURBO,.seconds=60,.serial=12};
+    KzRequest resume={.protocol=KZ_PROTOCOL,.action=KZ_RESUME,.serial=13};
+    start(h,arm,n,true); apply(h,n);
+    atomic_fetch_add(&now,2300);
+    KzReply r=change(h,smart,KZ_ACTIVE);
+    CHECK(r.decision.profile==KZ_PERFORMANCE && r.secondsLeft==298 && !r.boostLeft);
+    smart.plan.profile=KZ_BALANCED;
+    smart.serial++;
+    r=change(h,smart,KZ_ARMED);
+    CHECK(!r.goals[0] && r.secondsLeft==298);
+    r=change(h,boost,KZ_ACTIVE);
+    CHECK(r.boostLeft==60 && r.decision.percent==100 && r.goals[0]==(arm?6100:6000));
+    r=change(h,resume,KZ_ARMED);
+    CHECK(!r.boostLeft && !r.goals[0]);
+    KzRequest manual=make_request(n); manual.serial=14; manual.seconds=1800;
+    r=change(h,manual,KZ_ACTIVE);
+    CHECK(r.secondsLeft==298 && r.goals[0]==2500);
+    r=change(h,boost,KZ_ACTIVE);
+    CHECK(r.boostLeft==60);
+    for (int i=1;i<=14;i++) {
+        atomic_fetch_add(&now,4000);
+        action(h,KZ_PING);
+        r=expect(h,KZ_ACTIVE);
+        CHECK(r.boostLeft==(uint32_t)(60-i*4));
+    }
+    atomic_fetch_add(&now,4000); action(h,KZ_PING);
+    expect(h,KZ_STARTING);
+    r=expect(h,KZ_ACTIVE);
+    CHECK(r.secondsLeft==238 && !r.boostLeft && r.goals[0]==2500);
+    if (n==2) CHECK(r.goals[1]==4100);
+    // Now change the live plan, then change the app signal during a boost.
+    // The original session deadline also caps this longer override.
+    smart.plan.bands[0]=(KzBand){2550,2900};
+    atomic_store(&sensor,55);
+    r=change(h,smart,KZ_ACTIVE);
+    CHECK(r.goals[0]>=2950 && r.secondsLeft==238);
+    boost.seconds=300;
+    r=change(h,boost,KZ_ACTIVE);
+    CHECK(r.boostLeft==238);
+    r=change(h,resume,KZ_ACTIVE);
+    CHECK(r.decision.profile==KZ_BALANCED && r.goals[0]>=2950);
+    boost.seconds=60;
+    change(h,boost,KZ_ACTIVE);
+    for (int i=1;i<=14;i++) {
+        atomic_fetch_add(&now,4000);
+        KzRequest signal={.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals.app=KZ_SYSTEM};
+        CHECK(kz_send(h->client,&signal,sizeof(signal)));
+        expect(h,KZ_ACTIVE);
+    }
+    policy_ping(h,55,false);
+    expect(h,KZ_ACTIVE);
+    atomic_fetch_add(&now,3000);
+    KzRequest match={.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals.app=KZ_SYSTEM};
+    CHECK(kz_send(h->client,&match,sizeof(match)));
+    expect(h,KZ_STARTING); expect(h,KZ_STARTING);
+    r=expect(h,KZ_ARMED);
+    CHECK(r.decision.profile==KZ_SYSTEM && !r.boostLeft);
+    action(h,KZ_STOP); end(h,KZ_OK);
+
+    start(h,arm,n,true); apply(h,n);
+    boost.seconds=300;
+    change(h,boost,KZ_ACTIVE);
+    for (int i=1;i<75;i++) {
+        atomic_fetch_add(&now,4000);action(h,KZ_PING);expect(h,KZ_ACTIVE);
+    }
+    atomic_fetch_add(&now,4000);action(h,KZ_PING);end(h,KZ_EXPIRED);
+
+    start(h,arm,n,true); apply(h,n);
+    change(h,boost,KZ_ACTIVE);
+    policy_ping(h,85,false);end(h,KZ_HOT);
+
+    start(h,arm,n,true);
+    start_probe(h);expect(h,KZ_ACTIVE);
+    CHECK(kz_send(h->client,&smart,sizeof(smart)));end(h,KZ_INVALID);
+
+    start(h,arm,n,true); apply(h,n);
+    smart.plan.bands[0].low=-5;
+    CHECK(kz_send(h->client,&smart,sizeof(smart)));end(h,KZ_INVALID);
+
+    start(h,arm,n,false);apply(h,n);
+    for (int i=1;i<=3;i++) {
+        atomic_fetch_add(&now,4000);
+        KzRequest req=make_request(n);
+        req.rpm[0]+=i*250;
+        change(h,req,KZ_ACTIVE);
+    }
+    atomic_fetch_add(&now,4000);
+    CHECK(kz_send(h->client,&boost,sizeof(boost)));expect(h,KZ_STARTING);
+    end(h,KZ_STALLED);
+
+    start(h,arm,n,true);
+    boost.seconds=60;change(h,boost,KZ_ACTIVE);
+    atomic_fetch_add(&now,1100);
+    r=change(h,manual,KZ_ACTIVE); CHECK(r.secondsLeft==59);
+    action(h,KZ_STOP);end(h,KZ_OK);
+}
+
 int main(void) {
     signal(SIGPIPE,SIG_IGN);
     test_curve();
@@ -377,7 +496,7 @@ int main(void) {
         atomic_fetch_add(&now,500);
         KzRequest update=make_request(n); update.rpm[0]=3000; update.seconds=900;
         CHECK(kz_send(h.client,&update,sizeof(update)));
-        expect(&h,KZ_STARTING); CHECK(expect(&h,KZ_ACTIVE).secondsLeft==900);
+        expect(&h,KZ_STARTING); CHECK(expect(&h,KZ_ACTIVE).secondsLeft==300);
         action(&h,KZ_STOP); end(&h,KZ_OK);
 
         start(&h,arm,n,true); apply(&h,n);
@@ -388,7 +507,7 @@ int main(void) {
             update.rpm[0]+=50;
             CHECK(kz_send(h.client,&update,sizeof(update)));
             expect(&h,KZ_STARTING);
-            CHECK(expect(&h,KZ_ACTIVE).secondsLeft==900);
+            CHECK(expect(&h,KZ_ACTIVE).secondsLeft==300);
         }
         action(&h,KZ_STOP); end(&h,KZ_OK);
         CHECK(h.fake.delayTotal==6*200+1800);
@@ -450,6 +569,8 @@ int main(void) {
         end(&h,KZ_SENSOR);
         CHECK(!h.fake.writes);
     }
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) switches(&h,arm,n);
+    puts("PASS transitions: 28 sessions, hard deadlines, live plans, nested turbo, resume and fault recovery");
     int cases=0;
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++)
         for (int a=3;a<=12;a++) for (int b=3;b<=(n==1?3:12);b++) for (int i=0;i<3;i++) {

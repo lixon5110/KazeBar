@@ -161,6 +161,18 @@ static void adaptive_limits(void) {
         CHECK(kz_set(&c,pair,n)==KZ_OK && c.goals[0]==5500);
         CHECK(kz_restore(&c));
     }
+    // Settling on fan 1 must not hide lost telemetry or mode ownership on fan 2.
+    c=fake_open(&m,true,2);
+    CHECK(kz_set(&c,pair,2)==KZ_OK);
+    m.missing=kz_fan_key(1,'A','c');
+    CHECK(kz_check(&c,true)==KZ_SENSOR);
+    m.missing=0;
+    put(&m,kz_fan_key(1,'m','d'),byte(0));
+    CHECK(kz_check(&c,true)==KZ_VERIFY);
+    CHECK(kz_restore(&c));
+    c=fake_open(&m,false,2);
+    m.missing=TEMP_KEY;
+    CHECK(kz_set(&c,pair,2)==KZ_SENSOR && !m.writes);
     puts("PASS fresh thermal checks: re-read before writes, heat during waits, probe headroom and smart floor");
 }
 

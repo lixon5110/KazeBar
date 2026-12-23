@@ -11,11 +11,15 @@ typedef enum {
     KZ_NONE, KZ_SYSTEM, KZ_ECO, KZ_BALANCED, KZ_PERFORMANCE, KZ_MAXIMUM
 } KzProfile;
 typedef enum {
-    KZ_BASE, KZ_APPLICATION, KZ_POWER, KZ_LOAD, KZ_RISE, KZ_COOLDOWN
+    KZ_BASE, KZ_APPLICATION, KZ_POWER, KZ_LOAD, KZ_RISE, KZ_COOLDOWN, KZ_NIGHT
 } KzTrigger;
 typedef struct { int32_t temperature[KZ_NODES], percent[KZ_NODES]; } KzCurve;
-typedef struct { uint32_t flags, profile, cooldown; KzCurve curve; } KzPlan;
-typedef struct { uint32_t app, power, cpu, gpu; } KzSignals;
+typedef struct {
+    uint32_t flags, profile, cooldown;
+    KzCurve curve;
+    KzBand bands[KZ_MAX_FANS];
+} KzPlan;
+typedef struct { uint32_t app, power, cpu, gpu, night; } KzSignals;
 typedef struct { uint32_t profile, trigger, percent, delayLeft; } KzDecision;
 
 typedef struct {

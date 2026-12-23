@@ -59,10 +59,15 @@ typedef struct {
     KzError status;
 } KzSnapshot;
 
+// A zero pair disables avoidance for this fan. Bounds are inclusive.
+typedef struct { int32_t low, high; } KzBand;
+int kz_avoid(const KzFan *fan, int rpm, KzBand band);
+
 typedef enum { KZ_MANUAL_CONTROL, KZ_SMART_CONTROL, KZ_PROBE_CONTROL } KzIntent;
 typedef struct {
     KzBus bus;
     KzIntent intent;
+    KzBand bands[KZ_MAX_FANS];
     KzSnapshot initial;
     uint16_t touched, maskBits;
     bool touchedTest, active;

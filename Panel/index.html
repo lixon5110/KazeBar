@@ -26,7 +26,9 @@
   <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 1.8M12 17v.2"/></symbol>
 </svg>
 <header>
-  <div class="brand">__MARK__<span>KazeBar</span></div>
+  <label class="brand" title="选择或管理散热方案">__MARK__<span id="brandTitle">KazeBar</span><svg class="fold"><use href="#down"/></svg>
+    <select id="profilePick" aria-label="选择并启用散热方案"></select>
+  </label>
   <button id="backBtn" class="text-btn" hidden><svg><use href="#back"/></svg>返回</button>
   <strong id="pageTitle" hidden>设置</strong>
   <div class="header-actions">
@@ -51,11 +53,13 @@
     <div id="gauges"></div>
     <div id="autoDetail" hidden>
       <div class="controls-title"><strong id="detailHeading"></strong><span id="detailTarget"></span></div>
+      <button class="text-btn" id="resume" hidden>立即回到原方案</button>
       <p class="help" id="detailText"></p>
     </div>
     <div id="adjust">
       <div class="controls-title">
         <h1>目标转速 <span>RPM</span></h1>
+        <button id="manualCancel" class="text-btn" hidden>取消编辑</button>
         <button id="link" class="text-btn" aria-pressed="true" hidden><svg><use id="linkIcon" href="#chain"/></svg><span id="linkText">联动</span></button>
       </div>
       <div id="rows"></div>
@@ -71,6 +75,7 @@
   <div id="actions" hidden>
     <button id="automatic" class="secondary">恢复自动</button>
     <button id="apply" class="primary">应用转速</button>
+    <button id="manualBtn" class="primary" hidden>切换到手动</button>
   </div>
 </main>
 <section id="settings" hidden>
@@ -96,9 +101,12 @@
       <button data-turbo="60">1 分</button><button data-turbo="180">3 分</button><button data-turbo="300">5 分</button>
     </div></div>
     <p class="help">下次启动调速时生效。收起面板后继续计时。</p>
+    <h2>方案与控制</h2>
+    <button id="profilesBtn" class="setting nav-row">散热方案与导入导出<svg><use href="#next"/></svg></button>
+    <button id="advancedBtn" class="setting nav-row">快捷键、滚轮与提醒<svg><use href="#next"/></svg></button>
     <h2>保护与诊断</h2>
     <button id="testBtn" class="setting nav-row">风扇自检<svg><use href="#next"/></svg></button>
-    <p class="help">查看数据无需授权。调速和自检需要管理员确认。温度达到 85 °C、热压力过高、监测中断、睡眠或退出时，助手会尝试交还系统控制。</p>
+    <p class="help">调速与自检需管理员确认。过热、监测中断、睡眠或退出时尝试恢复系统调速。</p>
   </div>
 </section>
 <section id="rulesPage" hidden>
@@ -112,17 +120,19 @@
     <p id="loadInfo" class="help"></p>
     <label class="setting">电源联动<input type="checkbox" role="switch" id="powerAware"></label>
     <p id="powerInfo" class="help"></p>
+    <button id="quietBtn" class="setting nav-row">夜间模式与共振避让<svg><use href="#next"/></svg></button>
     <div class="setting rules-heading">
       <span>应用规则</span><button id="addRule" class="text-btn">＋ 添加应用</button>
     </div>
     <p id="noRules" class="help">为游戏、剪辑或办公软件分别选择散热模式。</p>
     <ul id="ruleList" aria-label="应用与散热模式"></ul>
-    <label class="setting">退出应用后延时散热
+    <p id="busyHelp" class="help" hidden>高负载按整机 CPU 或 GPU 判断，≥ 70% 持续 10 秒触发，低于 40% 持续 30 秒解除。</p>
+    <label class="setting">规则结束后延时散热
       <select id="cooldown" aria-label="延时散热时长">
         <option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option>
       </select>
     </label>
-    <p class="help" id="rulePriority">应用规则优先。匹配多项时，采用散热更强的模式。</p>
+    <p class="help" id="rulePriority">优先使用匹配的应用规则，其次为夜间模式、电源联动和基础曲线。</p>
   </div>
   <div id="ruleActions">
     <p id="ruleStatus" class="help" role="status"></p>
@@ -130,7 +140,7 @@
   </div>
 </section>
 <section id="curvePage" hidden>
-  <div class="setting"><strong>温度与风速</strong><button id="resetCurve" class="text-btn">重置</button></div>
+  <div class="setting"><strong>温度与风速</strong><div class="inline"><button id="simulate" class="text-btn">模拟 30 分钟</button><button id="resetCurve" class="text-btn">重置</button></div></div>
   <svg id="curvePlot" viewBox="0 0 320 164" aria-label="拖动节点，左右调整温度，上下调整转速比例"></svg>
   <div id="nodeChoices" role="group" aria-label="选取曲线节点"></div>
   <div id="pointControls">
@@ -153,11 +163,75 @@
     <div id="historyTimes"><span></span><span></span><span></span></div>
   </div>
   <div class="help" id="historyStatus" role="status"></div>
-  <p class="help">约每 5 秒采样一次，保留 1 小时，退出即清空。</p>
+  <button id="eventsBtn" class="setting nav-row"><span id="lastEvent">散热事件</span><svg><use href="#next"/></svg></button>
+  <p class="help">每 5 秒左右记录一次，保留 1 小时，退出即清空。</p>
+</section>
+<section id="eventsPage" hidden>
+  <p class="help">记录最近 1 小时的目标变化和原因。点选事件，查看相邻温度和转速。</p>
+  <div class="scroll"><ol id="eventsList"></ol><p id="noEvents" class="help">暂无调速事件。</p></div>
+</section>
+<section id="previewPage" hidden>
+  <div class="setting"><strong>近 30 分钟</strong><select id="previewFan" aria-label="查看风扇"></select></div>
+  <div class="plot-head"><span class="rpm-primary">实测转速</span><span class="rpm-other">曲线目标</span></div>
+  <svg id="previewPlot" viewBox="0 0 320 117" tabindex="0" role="img" aria-label="近期实测和模拟目标，左右方向键查看不同时间"></svg>
+  <div id="previewTimes" class="times"><span></span><span></span><span></span></div>
+  <div class="plot-head"><strong id="previewAt"></strong><span id="previewTemp"></span></div>
+  <div id="previewValues" role="status"></div>
+  <p id="previewHint" class="help"></p>
+  <p class="help">用实测温度回放草稿曲线和共振避让。曲线未接管时留空。不计应用、负载和系统下限，无法预测降温效果。</p>
+  <button class="primary bottom" id="previewBack">返回编辑</button>
+</section>
+<section id="quietPage" hidden>
+  <div class="scroll">
+    <label class="setting">夜间模式<input type="checkbox" role="switch" id="nightEnabled"></label>
+    <div class="setting"><span>本地时间</span><div class="inline">
+      <input class="field clock" id="nightStart" aria-label="夜间开始时间" maxlength="5" placeholder="22:00">
+      <span>至</span><input class="field clock" id="nightEnd" aria-label="夜间结束时间" maxlength="5" placeholder="07:00">
+    </div></div>
+    <p class="help">在已启用的智能调速时段中，夜间采用节能曲线。比均衡延后 4 °C 起调，80 °C 时全速。</p>
+    <h2>避开共振转速</h2>
+    <div id="bandList"></div>
+    <p class="help">填写容易产生嗡鸣的区间。智能调速会调至上限再加 50 RPM，不超过硬件最高值。手动设定和系统自动保持原样。</p>
+    <p id="quietHint" class="help" role="status"></p>
+  </div>
+  <button id="saveQuiet" class="primary bottom">保存设置</button>
+</section>
+<section id="profilesPage" hidden>
+  <div class="scroll">
+    <h2>当前智能调速设置</h2>
+    <div class="inline">
+      <input class="field" id="profileName" maxlength="16" placeholder="为当前方案命名" aria-label="新方案名称" autocomplete="off">
+      <button class="secondary" id="saveProfile">保存</button>
+    </div>
+    <p class="help">保存曲线、应用规则、夜间设置和共振区间。载入后可编辑，点主面板左上角可直接启用。</p>
+    <div class="setting"><strong>我的方案</strong><span id="profileCount"></span></div>
+    <ul id="profileList"></ul>
+    <p class="help" id="profileHint" role="status"></p>
+  </div>
+  <div id="fileActions">
+    <p class="help">JSON 包含当前配置、全部方案和应用名称。分享前请检查。导入需确认，导入后不会开始调速。</p>
+    <div class="inline"><button class="secondary" id="importBtn">导入配置</button><button class="secondary" id="exportBtn">导出配置</button></div>
+  </div>
+</section>
+<section id="advancedPage" hidden>
+  <div class="scroll">
+    <label class="setting">全局快捷键<input type="checkbox" role="switch" id="keys"></label>
+    <div class="shortcuts">
+      <span>均衡模式</span><kbd>⌃ ⌥ ⌘ B</kbd>
+      <span>性能模式</span><kbd>⌃ ⌥ ⌘ P</kbd>
+      <span>限时全速</span><kbd>⌃ ⌥ ⌘ T</kbd>
+      <span>恢复系统调速</span><kbd>⌃ ⌥ ⌘ R</kbd>
+    </div>
+    <p class="help" id="keysHint" role="status"></p>
+    <label class="setting">菜单栏滚轮微调<input type="checkbox" role="switch" id="wheel"></label>
+    <p class="help">仅在手动调速时生效。指向菜单栏图标，每次调整 50 RPM。独立调节时按住 ⌥ 可调第二只风扇。</p>
+    <label class="setting">风扇异常提醒<input type="checkbox" role="switch" id="alerts"></label>
+    <p class="help">持续停转、偏离目标或双风扇响应差异过大时，在菜单栏标记 ! 并在面板说明。关闭提醒不影响保护机制。</p>
+  </div>
 </section>
 <section id="testPage" hidden>
   <div class="scroll">
-    <div class="setting"><h1>转速响应与恢复</h1><button id="copyProbe" class="text-btn" title="复制系统版本、架构、最近两次实测转速与恢复状态" hidden>复制结果</button></div>
+    <div class="setting"><h1>转速响应与恢复</h1><button id="copyProbe" class="text-btn" title="复制机型标识、系统版本、架构、最近两次实测转速与恢复状态" hidden>复制结果</button></div>
     <p class="help">请先暂停高负载任务。自检会短暂提速，对比每只风扇的目标和实测转速，然后恢复系统调速。</p>
     <div class="test-panel">
       <div class="plot-head"><strong id="testTitle">准备自检</strong><span id="testTime"></span></div>
@@ -168,7 +242,8 @@
       <div id="testStatus" role="status"></div>
     </div>
     <p class="help" id="testHint"></p>
-    <p class="help">两次连续采样均提速至少 250 RPM，且偏差不超过 120 RPM 或目标的 5%（取较大值），才标记通过。</p>
+    <p class="help" id="machine"></p>
+    <p class="help">连续两次提速至少 250 RPM，偏差不超过 120 RPM 或目标的 5%（取较大值）才算通过。</p>
   </div>
   <button class="primary bottom" id="startTest">开始自检</button>
 </section>

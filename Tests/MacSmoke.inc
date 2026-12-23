@@ -15,6 +15,35 @@
         !decodeCurve([temp arrayForKey:PrefNodes],NULL)) exit(18);
     KzPlan plan=coolingPlan(temp,KZ_PERFORMANCE);
     if (!kz_plan_valid(&plan) || plan.profile!=KZ_PERFORMANCE) exit(19);
+    if (![rules[0][@"when"] isEqual:@"running"]) exit(29);
+    [temp setObject:rules forKey:PrefRules];
+    [temp setObject:@[@[@2800,@3100],@[@3500,@3800]] forKey:PrefBands];
+    [temp setBool:YES forKey:PrefNight];
+    NSData *encoded=exportSettings(temp);
+    if (!encoded || [importSettings(encoded)[@"profiles"] count]!=4) exit(30);
+    NSDictionary *file=importSettings(encoded);
+    [temp setBool:NO forKey:PrefNight];
+    applySettings(temp,file[@"current"]);
+    if (![temp boolForKey:PrefNight] || ![profileSettings(temp) isEqual:file[@"current"]]) exit(31);
+    if (importSettings([@"{}" dataUsingEncoding:NSUTF8StringEncoding]) ||
+        importSettings([NSMutableData dataWithLength:KazeFileLimit+1])) exit(32);
+    for (id bad in @[@-1,@1,@"yes",NSNull.null,@[],@{}]) {
+        NSMutableDictionary *broken=[file mutableCopy];
+        NSMutableDictionary *curr=[file[@"current"] mutableCopy];
+        curr[PrefNight]=bad;
+        broken[@"current"]=curr;
+        if (importSettings([NSJSONSerialization dataWithJSONObject:broken options:0 error:NULL])) exit(33);
+    }
+    NSMutableDictionary *extra=file.mutableCopy;
+    extra[PrefKeys]=@YES;
+    if (importSettings([NSJSONSerialization dataWithJSONObject:extra options:0 error:NULL])) exit(34);
+    [extra removeObjectForKey:PrefKeys];
+    extra[@"duration"]=@30000;
+    if (importSettings([NSJSONSerialization dataWithJSONObject:extra options:0 error:NULL])) exit(35);
+    extra=file.mutableCopy;
+    extra[@"profiles"]=@[file[@"profiles"][0],file[@"profiles"][0]];
+    if (importSettings([NSJSONSerialization dataWithJSONObject:extra options:0 error:NULL])) exit(36);
+    puts("PASS config: app rule migration, JSON round trip, corrupt, duplicate, extra, oversized and invalid values");
     [temp removePersistentDomainForName:@"io.github.lixon5110.KazeBar.TestSettings"];
     KazeHistory *history=[KazeHistory new];
     KzSnapshot sample={.count=2,.hottest=54};
@@ -24,6 +53,23 @@
     if (history.points.count!=1) exit(21);
     [history record:&sample at:1800000000000LL];
     if (history.points.count!=1) exit(22);
+    sample.fans[0]=(KzFan){.minimum=1200,.maximum=6000,.rpm=2200};
+    sample.fans[1]=(KzFan){.minimum=1300,.maximum=6450,.rpm=2300};
+    sample.hottest=55;
+    [history record:&sample at:1800000005000LL];
+    plan=(KzPlan){.flags=KZ_CURVE,.profile=KZ_BALANCED,.curve=kz_default_curve(),.bands={{2600,2800}}};
+    NSArray *preview=[history preview:plan device:&sample];
+    if (preview.count!=2 || [preview[0][3] intValue]!=-1 ||
+        [preview[1][3] intValue]!=2850 || [preview[1][5] intValue]!=2845) exit(37);
+    [history log:@"activity" at:1800000005000LL];
+    [history log:@"activity 2" at:1800000006000LL];
+    if (history.events.count!=2) exit(38);
+    [history record:&sample at:1800003607000LL];
+    if (history.events.count) exit(39);
+    [history log:@"pending" at:1800003607000LL];
+    [history record:&sample at:1700000000000LL];
+    if (history.events.count) exit(40);
+    puts("PASS simulation and history: two-fan replay, acoustic correction, event retention and clock changes");
     KzMeter meter={0};
     KzMetrics actual=kz_metrics(&meter);
     if (actual.cpu!=-1 || actual.gpu>100 || actual.gpu< -1) exit(23);
@@ -35,13 +81,20 @@
 // These data are only used for the labeled README screenshots.
 - (void)smokeHistory {
     int64_t end=(int64_t)(NSDate.date.timeIntervalSince1970*1000);
-    for (int i=0;i<=60;i++) {
-        double load=(i<12 ? 0 : i<24 ? (i-12)/12.0 : i<35 ? 1.0 : i<54 ? (54-i)/19.0 : 0);
+    for (int i=-300;i<=60;i++) {
+        double load=i<0 ? .5+.35*sin(i/19.)+.13*cos(i/8.) :
+            (i<12 ? 0 : i<24 ? (i-12)/12.0 : i<35 ? 1.0 : i<54 ? (54-i)/19.0 : 0);
         KzSnapshot sample={.count=2,.hottest=46+(int)(load*24+sin(i*1.31)+cos(i*.42))};
         sample.fans[0].rpm=2340+(int)(load*2190+65*sin(i*.44));
         sample.fans[1].rpm=2680+(int)(load*2550+74*cos(i*.53));
         [_history record:&sample at:end-(60-i)*5000];
     }
+    [_history log:@"均衡曲线 · 设定 2690 / 2860 RPM" at:end-220000];
+    [_history log:@"负载升高 · 提速 3920 / 4130 RPM" at:end-202000];
+    [_history log:@"Final Cut Pro · 提速 4780 / 5080 RPM" at:end-170000];
+    [_history log:@"延时散热 · 降速 4120 / 4350 RPM" at:end-112000];
+    [_history log:@"均衡曲线 · 降速 2940 / 3100 RPM" at:end-70000];
+    [_history log:@"均衡曲线 · 交还系统" at:end-36000];
     _historyDirty=YES;
 }
 - (void)smokeFixtures:(int)n {
@@ -77,11 +130,18 @@
     }
     if (index==0) {
         [self smokeSettings];
+        _modelID=@"演示机型";
         _metrics=(KzMetrics){.cpu=36,.gpu=14,.power=KzOnAC};
         [_prefs setBool:YES forKey:PrefPredict];
         [_prefs setBool:YES forKey:PrefPower];
     }
-    if (index==10) {
+    if (index==16) {
+        _phase=Idle; _boostLeft=0; _smart=NO;
+        [self smokeFixtures:2];
+        memset(_goals,0,sizeof(_goals));
+        [_prefs setBool:NO forKey:PrefNight];
+        [_prefs setObject:@[] forKey:PrefBands];
+        [_prefs setBool:NO forKey:PrefWheel];
         [_prefs setBool:NO forKey:PrefIcon];
         [_prefs setBool:YES forKey:PrefTemp];[_prefs setBool:YES forKey:PrefRPM];
         [self refreshStatus];
@@ -113,25 +173,45 @@
         [self smokeSession:0];
         return;
     }
-    NSArray *names=@[@"single-light",@"dual-light",@"dual-dark",@"single-dark",@"settings",@"fanless",@"rules",@"curve",@"history",@"self-test"];
-    BOOL dark=index==2 || index==3;
+    NSArray *names=@[@"single-light",@"dual-light",@"dual-dark",@"single-dark",@"settings",@"fanless",@"rules",@"curve",@"history",@"self-test",@"quiet",@"preview",@"profiles",@"shortcuts",@"events",@"boost"];
+    BOOL dark=index==2 || index==3 || index==15;
     NSApp.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
     int fans=index==5?0:((index==1||index==2||index>=6)?2:1);
     _phase=dark?Active:Idle;
     _remaining=878;
-    if (index==6) _rules=@[@{@"id":@"example.editor",@"name":@"Final Cut Pro",@"mode":@"performance"},
-                           @{@"id":@"example.blender",@"name":@"Blender",@"mode":@"maximum"}];
+    if (index==6) _rules=@[@{@"id":@"example.editor",@"name":@"Final Cut Pro",@"mode":@"performance",@"when":@"front"},
+                           @{@"id":@"example.blender",@"name":@"Blender",@"mode":@"maximum",@"when":@"busy"}];
     if (index==8) [self smokeHistory];
     if (index==9) _probe=(KzProbe){.count=2,.passed=3,.restored=1,.before={2340,2680},
                                      .goal={3040,3380},.previous={3026,3398},.measured={3032,3392}};
+    if (index==10) {
+        [_prefs setBool:YES forKey:PrefNight];
+        [_prefs setObject:@[@[@2800,@3100],@[@3200,@3500]] forKey:PrefBands];
+    }
+    if (index==15) {
+        _boostLeft=107;_smart=YES;
+        _goals[0]=6100; _goals[1]=6450;
+    }
     [self smokeFixtures:fans];
+    if (index==15) {
+        _snapshot.fans[0].rpm=6065; _snapshot.fans[1].rpm=6420;
+        _snapshot.hottest=71;
+        [self render];
+    }
     if (index==4) [_web evaluateJavaScript:@"document.getElementById('options').click()" completionHandler:nil];
     if (index==5) [_web evaluateJavaScript:@"document.getElementById('backBtn').click()" completionHandler:nil];
     if (index==6) [_web evaluateJavaScript:@"document.getElementById('rulesBtn').click()" completionHandler:nil];
     if (index==7) [_web evaluateJavaScript:@"document.getElementById('curveBtn').click()" completionHandler:nil];
     if (index==8) [_web evaluateJavaScript:@"['backBtn','backBtn','historyBtn'].forEach(id=>document.getElementById(id).click())" completionHandler:nil];
     if (index==9) [_web evaluateJavaScript:@"['backBtn','options','testBtn'].forEach(id=>document.getElementById(id).click())" completionHandler:nil];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+    if (index>=10) {
+        NSArray *clicks=@[@"backBtn backBtn rulesBtn quietBtn",@"backBtn curveBtn simulate",
+            @"backBtn backBtn backBtn options profilesBtn",@"backBtn advancedBtn",
+            @"backBtn backBtn historyBtn eventsBtn",@"backBtn backBtn"];
+        NSString *js=[NSString stringWithFormat:@"'%@'.split(' ').forEach(id=>document.getElementById(id).click())",clicks[index-10]];
+        [_web evaluateJavaScript:js completionHandler:nil];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,550*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         NSString *probe=@"(()=>{const m=document.querySelector('main:not([hidden]),section:not([hidden])');"
              "return [document.querySelectorAll('.dial').length,m.scrollHeight-m.clientHeight,m.scrollWidth-m.clientWidth,"
              "document.getElementById('quit').getBoundingClientRect().height,matchMedia('(prefers-color-scheme: dark)').matches,"
@@ -139,7 +219,7 @@
         [self->_web evaluateJavaScript:probe completionHandler:^(id response,NSError *err){
             NSArray *v=response;
             NSLog(@"Stage %@ -> %@, error %@",names[index],v,err);
-            NSArray *pages=@[@"main",@"main",@"main",@"main",@"settings",@"main",@"rulesPage",@"curvePage",@"historyPage",@"testPage"];
+            NSArray *pages=@[@"main",@"main",@"main",@"main",@"settings",@"main",@"rulesPage",@"curvePage",@"historyPage",@"testPage",@"quietPage",@"previewPage",@"profilesPage",@"advancedPage",@"eventsPage",@"main"];
             if (err || v.count!=8 || ![v[7] isEqual:pages[index]] || [v[0] intValue]!=fans || [v[1] intValue]>1 ||
                 [v[2] intValue]>1 || [v[3] intValue]<20 || [v[4] boolValue]!=dark ||
                 [v[5] boolValue]!=(index==4) || [v[6] boolValue]!=(index==6)) exit(7);
@@ -160,7 +240,10 @@
 
 - (void)smokeSession:(int)stage {
     static int count=0;
-    if (++count>180 || (_issue!=KZ_OK && _issue!=KZ_SLEEP)) {
+    static int initialPeer=-1;
+    static uint32_t before=0;
+    static pid_t initialPID=0;
+    if (++count>300 || (_issue!=KZ_OK && _issue!=KZ_SLEEP)) {
         fprintf(stderr,"Smoke test stopped at stage %d, phase %d, issue %s\n",stage,_phase,kz_error_key(_issue));
         exit(11);
     }
@@ -178,8 +261,45 @@
             break;
         case 2:
             if (_phase==Active && _wanted.rpm[0]==3900 && kz_millis()-_phaseTime>650) {
-                [_web evaluateJavaScript:@"document.getElementById('automatic').click()" completionHandler:nil];
+                initialPeer=_peer; initialPID=_launcher.processIdentifier; before=_remaining;
+                [_prefs setBool:YES forKey:PrefWheel]; [self configureStatus];
+                if (!_wheel) exit(41);
+                [self wheelStep:1 second:NO];
+                stage=20;
+            }
+            break;
+        case 20:
+            if (_phase==Active && _wanted.rpm[0]==3950 && _goals[0]==3950) {
+                [self shortcut:KazeTurbo];stage++;
+            }
+            break;
+        case 21:
+            if (_phase==Active && _boostLeft && _goals[0]>=6000) {
+                [_web evaluateJavaScript:@"document.getElementById('resume').click()" completionHandler:nil];stage++;
+            }
+            break;
+        case 22:
+            if (_phase==Active && !_boostLeft && _goals[0]==3950) {
+                [self shortcut:KazeBalanced];stage++;
+            }
+            break;
+        case 23:
+            if (_phase==Armed && _smart) {
+                [self shortcut:KazePerformance];stage++;
+            }
+            break;
+        case 24:
+            if (_phase==Active && _smart && _decision.profile==KZ_PERFORMANCE) {
+                [_web evaluateJavaScript:@"['manualBtn','apply'].forEach(id=>document.getElementById(id).click())" completionHandler:nil];
                 stage++;
+            }
+            break;
+        case 25:
+            if (_phase==Active && !_smart) {
+                if (_peer!=initialPeer || _launcher.processIdentifier!=initialPID || _remaining>before ||
+                    !_history.events.count) exit(42);
+                puts("PASS native switching: wheel, temporary turbo, manual resume, balanced, performance and manual on one grant");
+                [self shortcut:KazeAutomatic];stage=3;
             }
             break;
         case 3:
@@ -190,7 +310,10 @@
             }
             break;
         case 4:
-            if (_phase==Active) { [self willSleep:nil];stage++; }
+            if (_phase==Active && !_boostLeft) { [self shortcut:KazeTurbo];stage=26; }
+            break;
+        case 26:
+            if (_phase==Active && _boostLeft) { [self willSleep:nil];stage=5; }
             break;
         case 5:
             if (_phase==Idle && _peer<0 && !_activity && _issue==KZ_SLEEP) {
@@ -264,6 +387,11 @@
             break;
         case 14:
             if (_phase==Active) {
+                [self shortcut:KazeTurbo];stage++;
+            }
+            break;
+        case 15:
+            if (_phase==Active && _boostLeft) {
                 quitUnderTest=YES;
                 [_web evaluateJavaScript:@"document.getElementById('quit').click()" completionHandler:nil];
                 return;

@@ -112,7 +112,7 @@ static KzError heat(int thermal, int cpu) {
 static KzError control_heat(const KzControl *c,int thermal,int temp) {
     KzError err=heat(thermal,temp);
     if (err) return err;
-    if ((c->intent!=KZ_MANUAL_CONTROL || c->initial.hottest>0) && temp<=0) return KZ_SENSOR;
+    if (temp<=0) return KZ_SENSOR;
     if (c->intent==KZ_PROBE_CONTROL && (thermal!=0 || temp>=KZ_PROBE_LIMIT_C)) return KZ_HOT;
     return KZ_OK;
 }
@@ -171,7 +171,9 @@ KzError kz_scan(const KzBus *b, KzSnapshot *s) {
     }
     if (invalid) return s->status = KZ_READ_ONLY;
     if (busy) return s->status = KZ_IN_USE;
-    return s->status = heat(s->thermal, s->hottest);
+    KzError status=heat(s->thermal,s->hottest);
+    if (status==KZ_OK && s->hottest<=0) status=KZ_SENSOR;
+    return s->status=status;
 }
 
 KzError kz_validate(const KzSnapshot *s, const int *rpm, int n) {
@@ -350,6 +352,9 @@ KzError kz_check(const KzControl *c, bool checkActual) {
         if (get_mask(b,&mask) != KZ_FOUND || (be16(&mask) & c->maskBits) != c->maskBits)
             return KZ_VERIFY;
     }
+    // A settling fan is allowed to lag, but a bad reading or lost mode
+    // on another fan must end the session immediately.
+    bool stalled=false;
     for (int i=0; i<c->initial.count; ++i) {
         const KzFan *f = &c->initial.fans[i];
         if (f->modeKey && read_mode(b,f->modeKey) != 1) return KZ_VERIFY;
@@ -361,10 +366,18 @@ KzError kz_check(const KzControl *c, bool checkActual) {
         if (checkActual) {
             int margin = goal / 7;
             if (margin < 250) margin = 250;
-            if (actual == 0 || actual < goal-margin || actual > goal+margin) return KZ_STALLED;
+            if (actual == 0 || actual < goal-margin || actual > goal+margin) stalled=true;
         }
     }
-    return KZ_OK;
+    return stalled ? KZ_STALLED : KZ_OK;
+}
+
+int kz_avoid(const KzFan *fan, int rpm, KzBand band) {
+    // Never slow a fan down to skip an acoustic band. Migrated settings
+    // outside the current hardware range have no effect.
+    if (band.low<fan->minimum || band.high<=band.low || band.high>=fan->maximum ||
+        rpm<band.low || rpm>band.high) return rpm;
+    return fan->maximum-band.high<50 ? fan->maximum : band.high+50;
 }
 
 static KzError commit_goals(KzControl *c, const int *rpm, int n, KzError err) {
@@ -373,9 +386,9 @@ static KzError commit_goals(KzControl *c, const int *rpm, int n, KzError err) {
     if (!err && !c->bus.write) err = KZ_READ_ONLY;
     for (int i=0; !err && i<n; ++i) {
         if (!c->bus.delay(c->bus.ctx,0,false)) { err = KZ_CANCELLED; break; }
-        if (c->intent!=KZ_MANUAL_CONTROL) err=settle(c,0);
+        err=settle(c,0);
         if (!err && starting) err=enter_mode(c,i);
-        if (!err && starting && c->intent!=KZ_MANUAL_CONTROL) err=settle(c,0);
+        if (!err && starting) err=settle(c,0);
         if (!err && (starting || rpm[i]!=c->goals[i])) err=target(c,i,rpm[i]);
     }
     if (!err) {
@@ -395,7 +408,7 @@ KzError kz_set(KzControl *c,const int *rpm,int n) {
     if (!c->active && kz_claimed(c)) return KZ_RESTORE;
     KzError err=c->active ? kz_check(c,false) : kz_scan(&c->bus,&c->initial);
     if (!err && !c->active) err=control_heat(c,c->initial.thermal,c->initial.hottest);
-    if (!err && c->intent==KZ_SMART_CONTROL && !c->active && !kz_validate(&c->initial,rpm,n)) {
+    if (!err && c->intent==KZ_SMART_CONTROL && !kz_validate(&c->initial,rpm,n)) {
         // The firmware can raise demand between the policy sample and this
         // preflight. Preserve the most recent system floor before taking over.
         int goals[KZ_MAX_FANS]={0};
@@ -404,6 +417,7 @@ KzError kz_set(KzControl *c,const int *rpm,int n) {
             int floor=f->target>f->rpm ? f->target : f->rpm;
             goals[i]=floor>rpm[i] ? floor : rpm[i];
             if (goals[i]>f->maximum) goals[i]=f->maximum;
+            goals[i]=kz_avoid(f,goals[i],c->bands[i]);
         }
         return commit_goals(c,goals,n,KZ_OK);
     }

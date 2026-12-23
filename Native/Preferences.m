@@ -1,5 +1,6 @@
 #import "Preferences.h"
 #include <math.h>
+#include <string.h>
 
 BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
     if (![obj isKindOfClass:[NSNumber class]]) return NO;
@@ -8,7 +9,34 @@ BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
 }
 
 BOOL validRuleText(id text, NSUInteger limit) {
-    return [text isKindOfClass:NSString.class] && [text length]>0 && [text length]<=limit;
+    return [text isKindOfClass:NSString.class] && [text length]>0 && [text length]<=limit &&
+        [text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound;
+}
+
+BOOL validCondition(id value) {
+    return [@[@"running",@"front",@"busy"] containsObject:value ?: @""];
+}
+
+BOOL validNight(id start,id end) {
+    return validInteger(start,0,1439) && validInteger(end,0,1439) && [start intValue]!=[end intValue];
+}
+
+BOOL decodeBands(id bands,KzBand *values,const KzSnapshot *device) {
+    if (![bands isKindOfClass:NSArray.class] || [bands count]>KZ_MAX_FANS ||
+        (device && [bands count]!=(NSUInteger)device->count)) return NO;
+    KzBand parsed[KZ_MAX_FANS]={0};
+    for (NSUInteger i=0;i<[bands count];i++) {
+        NSArray *pair=bands[i];
+        if (![pair isKindOfClass:NSArray.class] || pair.count!=2 ||
+            !validInteger(pair[0],0,KZ_MAX_RPM-1) || !validInteger(pair[1],0,KZ_MAX_RPM-1)) return NO;
+        int low=[pair[0] intValue],high=[pair[1] intValue];
+        if (!low && !high) continue;
+        if (low<1 || low>=high) return NO;
+        if (device && (low<device->fans[i].minimum || high>=device->fans[i].maximum)) return NO;
+        parsed[i]=(KzBand){low,high};
+    }
+    if (values) memcpy(values,parsed,sizeof(parsed));
+    return YES;
 }
 
 BOOL validCooldown(id number) {
@@ -52,14 +80,21 @@ NSString *profileName(KzProfile profile) {
 }
 
 NSString *triggerName(KzTrigger trigger) {
-    NSArray *names=@[@"base",@"app",@"power",@"load",@"rise",@"cooldown"];
+    NSArray *names=@[@"base",@"app",@"power",@"load",@"rise",@"cooldown",@"night"];
     return (unsigned)trigger<names.count ? names[trigger] : @"base";
 }
 
 void registerSettings(NSUserDefaults *prefs) {
     [prefs registerDefaults:@{PrefVisible:@YES,PrefRPM:@NO,PrefTemp:@NO,PrefIcon:@YES,PrefLink:@YES,
         PrefDuration:@900,PrefCurve:@YES,PrefPredict:@YES,PrefPower:@NO,PrefCooldown:@30,PrefTurbo:@180,
+        PrefNight:@NO,PrefStart:@1320,PrefEnd:@420,PrefBands:@[],PrefKeys:@NO,PrefWheel:@NO,PrefAlerts:@YES,
         PrefNodes:encodeCurve(kz_default_curve())}];
+    if (!validNight([prefs objectForKey:PrefStart],[prefs objectForKey:PrefEnd])) {
+        [prefs removeObjectForKey:PrefStart];
+        [prefs removeObjectForKey:PrefEnd];
+        [prefs setBool:NO forKey:PrefNight];
+    }
+    if (!decodeBands([prefs objectForKey:PrefBands],NULL,NULL)) [prefs removeObjectForKey:PrefBands];
     if (!kz_duration_ok((uint32_t)[prefs integerForKey:PrefDuration])) [prefs setInteger:900 forKey:PrefDuration];
     if (!kz_turbo_duration_ok((uint32_t)[prefs integerForKey:PrefTurbo])) [prefs setInteger:180 forKey:PrefTurbo];
     if (!validCooldown([prefs objectForKey:PrefCooldown])) [prefs removeObjectForKey:PrefCooldown];
@@ -77,8 +112,9 @@ NSArray<NSDictionary<NSString *,NSString *> *> *storedRules(NSUserDefaults *pref
         if ([[rules valueForKey:@"id"] containsObject:identifier]) continue;
         // Version 0.2 records meant 'request maximum while open'.
         NSString *mode=record[@"mode"] ?: @"maximum";
-        if (!ruleProfile(mode)) continue;
-        [rules addObject:@{@"id":identifier,@"name":name,@"mode":mode}];
+        NSString *when=record[@"when"] ?: @"running";
+        if (!ruleProfile(mode) || !validCondition(when)) continue;
+        [rules addObject:@{@"id":identifier,@"name":name,@"mode":mode,@"when":when}];
         if (rules.count==RuleLimit) break;
     }
     return rules.copy;
@@ -89,19 +125,66 @@ KzPlan coolingPlan(NSUserDefaults *prefs,KzProfile preset) {
     if (preset || [prefs boolForKey:PrefCurve]) plan.flags|=KZ_CURVE;
     if ([prefs boolForKey:PrefPredict]) plan.flags|=KZ_PREDICT;
     if (!decodeCurve([prefs arrayForKey:PrefNodes],&plan.curve)) plan.curve=kz_default_curve();
+    decodeBands([prefs arrayForKey:PrefBands],plan.bands,NULL);
     return plan;
 }
 
 @implementation KazeHistory {
     NSMutableArray<NSArray<NSNumber *> *> *_samples;
+    NSMutableArray<NSArray *> *_log;
 }
 - (instancetype)init {
     self=[super init];
-    if (self) _samples=[NSMutableArray array];
+    if (self) { _samples=[NSMutableArray array]; _log=[NSMutableArray array]; }
     return self;
 }
 - (NSArray *)points { return _samples.copy; }
+- (NSArray *)events { return _log.copy; }
+- (void)pruneEvents:(int64_t)millis {
+    if ([_log.lastObject.firstObject longLongValue]>millis) [_log removeAllObjects];
+    while (_log.count && [_log.firstObject.firstObject longLongValue]<millis-3600000)
+        [_log removeObjectAtIndex:0];
+}
+- (void)log:(NSString *)description at:(int64_t)millis {
+    if (!description.length) return;
+    [self pruneEvents:millis];
+    if (_log.count>=3600) [_log removeObjectAtIndex:0];
+    [_log addObject:@[@(millis),description.copy]];
+}
+// Evaluate only the draft base curve and its acoustic settings. Samples are
+// observations, not a model of how much a different speed would cool the CPU.
+- (NSArray *)preview:(KzPlan)plan device:(const KzSnapshot *)device {
+    if (!kz_plan_valid(&plan) || device->count<1 || device->count>KZ_MAX_FANS) return @[];
+    for (int i=0;i<device->count;i++) {
+        const KzFan *f=&device->fans[i];
+        if (f->minimum<=0 || f->maximum<=f->minimum || f->maximum>KZ_MAX_RPM) return @[];
+    }
+    plan.flags=KZ_CURVE;
+    plan.profile=KZ_BALANCED;
+    int64_t cutoff=_samples.lastObject.firstObject.longLongValue-1800000;
+    uint64_t last=0;
+    KzPolicy policy={0};
+    NSMutableArray *rows=[NSMutableArray array];
+    for (NSArray<NSNumber *> *sample in _samples) {
+        if (sample[0].longLongValue<cutoff) continue;
+        uint64_t at=sample[0].unsignedLongLongValue;
+        if (at-last>12000) policy=(KzPolicy){0};
+        last=at;
+        int temp=sample[1].intValue;
+        KzDecision d=kz_policy_step(&policy,&plan,(KzSignals){0},temp,at);
+        NSMutableArray *values=[NSMutableArray arrayWithObjects:sample[0],sample[1],nil];
+        for (int i=0;i<device->count;i++) {
+            const KzFan *f=&device->fans[i];
+            int goal=f->minimum+(f->maximum-f->minimum)*(int)d.percent/100;
+            [values addObject:sample.count>(NSUInteger)i+2?sample[i+2]:@(-1)];
+            [values addObject:d.percent ? @(kz_avoid(f,goal,plan.bands[i])) : @(-1)];
+        }
+        [rows addObject:values.copy];
+    }
+    return rows.copy;
+}
 - (BOOL)record:(const KzSnapshot *)snapshot at:(int64_t)millis {
+    [self pruneEvents:millis];
     int64_t last=_samples.lastObject.firstObject.longLongValue;
     if (last>millis) [_samples removeAllObjects]; // wall clock adjusted backwards
     else if (last && millis-last<4900) return NO;

@@ -1,5 +1,6 @@
   const profileLabels={system:'系统自动',eco:'节能',balanced:'均衡',performance:'性能',maximum:'全速'};
-  const pageNames={settings:'设置',rulesPage:'智能调速',curvePage:'温度曲线',historyPage:'历史记录',testPage:'风扇自检'};
+  const pageNames={settings:'设置',rulesPage:'智能调速',curvePage:'温度曲线',historyPage:'历史记录',testPage:'风扇自检',
+    profilesPage:'散热方案',quietPage:'夜间与共振',advancedPage:'快捷操作',eventsPage:'散热事件',previewPage:'曲线模拟'};
   const checkIdle=()=>snap.phase==='auto' && !locked();
   const loadLabel=value=>Number.isFinite(value) && value>=0?value+'%':'—';
   const loads=()=> 'CPU '+loadLabel(snap.cpu)+'　GPU '+loadLabel(snap.gpu);
@@ -19,16 +20,28 @@
     byId('pageTitle').textContent=pageNames[next] || '';
     footer();
     if (!main) (byId(page).querySelector('.scroll') || byId(page)).scrollTop=0;
-    if (previous==='historyPage' && previous!==page) send('history',{shown:false});
+    const historic=name=>name==='historyPage'||name==='eventsPage';
+    if (historic(previous) && !historic(page)) send('history',{shown:false});
     if (page==='historyPage') {
-      historyData=[]; historyIndex=null;
-      plotHistory(); send('history',{shown:true});
+      if (!historic(previous)) {
+        historyData=[];eventData=[];historyIndex=null;shownEvent='';
+        send('history',{shown:true});
+      }
+      plotHistory();
     }
-    if (page==='curvePage') startEditor();
+    if (page==='eventsPage') renderEvents();
+    if (page==='curvePage') {
+      if (previous!=='previewPage') startEditor();
+      else syncEditor();
+    }
+    if (page==='quietPage') initQuiet();
+    if (page==='profilesPage') { clearConfirm();renderProfiles(); }
+    if (page==='advancedPage') renderSettings();
     if (page==='testPage') renderTest();
   }
   function backPage(){
-    showPage(({curvePage:'rulesPage',testPage:'settings'})[page] || 'main');
+    showPage(({curvePage:'rulesPage',testPage:'settings',previewPage:'curvePage',eventsPage:'historyPage',
+      quietPage:'rulesPage',advancedPage:'settings',profilesPage:profileOrigin})[page] || 'main');
   }
   function renderPrefs(){
     byId('visible').checked=prefs.visible;
@@ -47,7 +60,7 @@
     });
     const fast=document.querySelector('[data-preset="maximum"]');
     fast.textContent='极速 '+prefs.turbo/60+'分';
-    fast.title='全速运行 '+prefs.turbo/60+' 分钟，到时恢复自动';
+    fast.title='全速运行 '+prefs.turbo/60+' 分钟。原授权尚未到期时返回之前的方案。';
   }
   function savePrefs() {
     renderPrefs(); refreshButtons(); send('preferences',prefs);
@@ -59,8 +72,11 @@
     return (profileLabels[snap.effective] || '智能')+'调速';
   }
   function policyStatus(){
+    if (snap.boostLeft && snap.sessionLeft>snap.boostLeft)
+      return '到时回到'+(snap.resumeManual?'手动转速':'原智能方案')+'。';
     if (turbo()) return '每只风扇按各自的最高转速运行，到时交还系统。';
-    if (snap.trigger==='cooldown') return '应用已退出，继续散热最多 '+snap.coolLeft+' 秒。';
+    if (snap.trigger==='night') return '夜间时段，按节能曲线运行。';
+    if (snap.trigger==='cooldown') return '规则已结束，继续散热最多 '+snap.coolLeft+' 秒。';
     if (snap.trigger==='load') return '检测到较高负载，已提前提高转速。';
     if (snap.trigger==='rise') return '10 秒内升温至少 10 °C，已提前提高转速。';
     if (snap.matched) return snap.matched+' · '+(profileLabels[snap.effective] || '全速')+'规则生效';
@@ -69,15 +85,16 @@
     return '正在按温度曲线调节。';
   }
   function renderModes(){
-    const idle=checkIdle() && canControl() && snap.temp>0;
+    const available=!locked() && canChange();
     for (const btn of document.querySelectorAll('[data-preset]')){
       const key=btn.dataset.preset;
       const current=snap.phase==='auto' && !['unconfirmed','restore'].includes(snap.issue) &&
         !['inUse','readOnly','offline'].includes(snap.eligible)?'system':snap.preset;
       btn.setAttribute('aria-pressed',String(key===current));
-      btn.disabled=key==='system'?byId('automatic').disabled:!idle;
+      btn.disabled=key==='system'?byId('automatic').disabled:!available || (key==='maximum' && turbo());
     }
-    byId('autoDetail').hidden=!managed();
+    byId('autoDetail').hidden=!managed() || manualPreview;
+    byId('resume').hidden=!snap.boostLeft || manualPreview;
     if (!managed()) return;
     byId('detailHeading').textContent=snap.testing?'自检中':(active()?'目标转速':'系统控制');
     const values=snap.fans.map(f=>f.target>0?f.target:'—');
@@ -99,9 +116,10 @@
       nodes[0][0]+' °C 起调，'+nodes[3][0]+' °C 全速。降到 '+(nodes[0][0]-4)+' °C 后交还系统。':
       '仅在匹配应用或启用电源联动时调速。';
     byId('loadInfo').textContent=loads()+'　负载或温度骤升时提前散热。';
-    byId('powerInfo').textContent='接电时用性能，电池供电时用节能。'+(['未检测到电池','使用电池','已接电源'][snap.source] || '');
+    byId('powerInfo').textContent='接电用性能，电池用节能。'+(['未检测到电池','使用电池','已接电源'][snap.source] || '');
     byId('addRule').disabled=!editable || rules.length>=12;
     byId('noRules').hidden=!!rules.length;
+    byId('busyHelp').hidden=!rules.some(r=>r.when==='busy');
     const key=JSON.stringify(rules);
     if (key!==rulesKey) {
       rulesKey=key;
@@ -110,7 +128,13 @@
       for (const rule of rules) {
         const row=el(list,'li');
         el(row,'span','',rule.name).title=rule.name;
-        const modes=el(row,'select');
+        const conditions=el(row,'select','condition');
+        conditions.setAttribute('aria-label',rule.name+' 的触发条件');
+        for (const [value,title] of Object.entries({running:'运行时',front:'仅前台',busy:'高负载'}))
+          el(conditions,'option','',title).value=value;
+        conditions.value=rule.when || 'running';
+        conditions.addEventListener('change',()=>send('condition',{id:rule.id,when:conditions.value}));
+        const modes=el(row,'select','ruleMode');
         modes.setAttribute('aria-label',rule.name+' 的散热模式');
         for (const mode of ['maximum','performance','balanced','system']) el(modes,'option','',profileLabels[mode]).value=mode;
         modes.value=rule.mode || 'maximum';
@@ -121,19 +145,20 @@
       }
     }
     for (const element of byId('ruleList').querySelectorAll('button,select')) element.disabled=!editable;
-    const start=editable && canControl() && snap.temp>0 && (snap.curve || rules.length || (snap.powerAware && snap.source));
+    const start=!locked() && canChange() && (snap.curve || snap.night || rules.length || (snap.powerAware && snap.source));
     const arm=byId('arm');
     arm.disabled=snap.smart?snap.phase==='ending':!start;
     arm.textContent=snap.smart?(turbo()?'停止极速散热':'停用智能调速'):'启用智能调速';
-    const empty=snap.temp<=0?'需要可读取的温度传感器。':!start?'请启用曲线、添加应用或接入可用的电源规则。':
+    const empty=snap.temp<=0?'需要可读取的温度传感器。':!start?'请启用曲线、夜间模式或添加可用规则。':
       '管理员授权后启用 '+(prefs.duration/60)+' 分钟，到时交还系统。';
     byId('ruleStatus').textContent=msg || (snap.smart?policyStatus():snap.testing?'自检结束后可启用。':
-      active()?'请先恢复自动，结束手动调速。':empty);
+      active() && start?'可直接切换到智能调速，保留原定恢复时间。':empty);
   }
   function renderTest(){
     const run=!!snap.testing;
     const rows=snap.results || [],done=rows.length && !run;
     byId('copyProbe').hidden=!done;
+    byId('machine').textContent=snap.machine ? snap.machine+' · 报告含机型标识，不含设备序列号。' : '';
     const table=byId('testRows');
     table.replaceChildren();
     const cell=(tr,value)=>el(tr,'td','',Number.isFinite(value) && value>=0?value:'—');
@@ -194,7 +219,7 @@
   document.querySelectorAll('[data-preset]').forEach(btn=>btn.addEventListener('click',()=>{
     const mode=btn.dataset.preset;
     if (mode==='system') {send('automatic');return;}
-    if (!checkIdle() || !canControl() || snap.temp<=0) return;
+    if (locked() || !canChange() || (mode==='maximum' && turbo())) return;
     awaiting=true;refreshButtons();renderModes();send('preset',{mode});
   }));
   on('startTest',()=>{

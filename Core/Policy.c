@@ -16,7 +16,13 @@ bool kz_curve_valid(const KzCurve *c) {
 }
 
 bool kz_plan_valid(const KzPlan *p) {
-    return p && !(p->flags & ~(KZ_CURVE|KZ_PREDICT)) &&
+    if (!p) return false;
+    for (unsigned i=0;i<KZ_MAX_FANS;i++) {
+        KzBand b=p->bands[i];
+        if (!b.low && !b.high) continue;
+        if (b.low<1 || b.high<=b.low || b.high>=KZ_MAX_RPM) return false;
+    }
+    return !(p->flags & ~(KZ_CURVE|KZ_PREDICT)) &&
         (p->profile==KZ_BALANCED || p->profile==KZ_PERFORMANCE) &&
         (p->cooldown==0 || p->cooldown==30 || p->cooldown==60 || p->cooldown==120) &&
         kz_curve_valid(&p->curve);
@@ -25,7 +31,7 @@ bool kz_plan_valid(const KzPlan *p) {
 bool kz_signals_valid(KzSignals s) {
     return s.app<=KZ_MAXIMUM && s.app!=KZ_ECO &&
         (!s.power || s.power==KZ_ECO || s.power==KZ_PERFORMANCE) &&
-        s.cpu<=100 && s.gpu<=100;
+        s.cpu<=100 && s.gpu<=100 && s.night<=1;
 }
 
 int kz_curve_value(const KzCurve *c, int temp) {
@@ -70,8 +76,8 @@ KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
     if (plan->profile==KZ_MAXIMUM) {
         return (KzDecision){.profile=KZ_MAXIMUM,.percent=100};
     }
-    out.profile=s.app?s.app:s.power?s.power:plan->profile;
-    out.trigger=s.app?KZ_APPLICATION:s.power?KZ_POWER:KZ_BASE;
+    out.profile=s.app?s.app:s.night?KZ_ECO:s.power?s.power:plan->profile;
+    out.trigger=s.app?KZ_APPLICATION:s.night?KZ_NIGHT:s.power?KZ_POWER:KZ_BASE;
     if (out.profile==KZ_SYSTEM) {
         *p=(KzPolicy){0};
         return out;
@@ -84,7 +90,7 @@ KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
     }
     p->previousApp=s.app;
     int desired=0;
-    bool curve=(plan->flags & KZ_CURVE) || s.app || s.power;
+    bool curve=(plan->flags & KZ_CURVE) || s.app || s.night || s.power;
     const KzCurve *c=&plan->curve;
     int effective=temp+(out.profile==KZ_PERFORMANCE ? 7 : out.profile==KZ_ECO ? -4 : 0);
     p->warm=curve && (effective>=c->temperature[0] || (p->warm && effective>c->temperature[0]-4));

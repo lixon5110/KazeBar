@@ -32,12 +32,14 @@
     f.min > 0 && f.max > f.min && f.max <= 16383;
   const fmtTime = left => Math.floor(left / 60)+':'+String(left % 60).padStart(2,'0');
   let snap, page='main', rows=[], targets=[], config='', prefs={}, editing=-1, rulesKey='';
-  let awaiting=false;
+  let awaiting=false,manualPreview=false;
   const locked = () => awaiting || ['authorizing','starting','ending'].includes(snap?.phase);
   const active = () => snap?.phase === 'active';
   const managed = () => !!(snap?.smart || snap?.testing);
-  const canControl = () => !managed() && !!snap?.fans.length && snap.fans.every(safeFan) &&
-    !['restore','unconfirmed'].includes(snap.issue) && (active() || snap.eligible === 'ok');
+  const canChange = () => !snap?.testing && !!snap?.fans.length && snap.fans.every(safeFan) &&
+    !['restore','unconfirmed'].includes(snap.issue) && snap.temp>0 && snap.temp<85 && snap.thermal<2 &&
+    (snap.eligible==='ok' || (active() && snap.eligible==='inUse'));
+  const canControl = () => (!managed() || manualPreview) && canChange();
   const svgNS = 'http://www.w3.org/2000/svg';
   function shape(parent, tag, attrs) {
     const el=document.createElementNS(svgNS,tag);
@@ -144,7 +146,10 @@
     byId('apply').textContent = ({
       authorizing:'等待授权…', starting:'正在调节…', ending:'正在恢复…', active:'更新转速'
     })[snap.phase] || '应用转速';
-    byId('apply').title=active()?'更新转速并重新计时':'需要本次调速的管理员授权';
+    if (manualPreview) byId('apply').textContent='应用手动转速';
+    byId('apply').title=active() || snap.phase==='armed'?'保留原定恢复时间':'需要本次调速的管理员授权';
+    byId('manualBtn').disabled=locked() || !canChange();
+    byId('resume').disabled=locked() || !canChange();
     byId('automatic').disabled = !['active','armed','authorizing','starting'].includes(snap.phase);
     byId('automatic').textContent = ['starting','authorizing'].includes(snap.phase)?'取消':'恢复自动';
     byId('link').disabled = !canControl() || locked();
@@ -156,7 +161,7 @@
     byId('quit').title=running?'恢复自动并退出 (⌘Q)':'退出 KazeBar (⌘Q)';
     byId('quit').querySelector('span').textContent=running?'恢复并退出':'退出';
     byId('durationLabel').textContent=running && snap.remaining
-      ? fmtTime(snap.remaining)+(snap.smart && snap.preset!=='maximum'?' 后停用':' 后恢复')
+      ? fmtTime(snap.remaining)+(snap.boostLeft && snap.sessionLeft>snap.boostLeft?' 后返回':snap.smart && snap.preset!=='maximum'?' 后停用':' 后恢复')
       : (prefs.duration/60)+' 分钟后恢复';
   }
   function renderFans() {
@@ -167,10 +172,10 @@
       const t=f.max>0 ? clamp(f.rpm/f.max,0,1) : 0;
       r.live.style.strokeDasharray=(100*t)+' 100';
       r.live.style.visibility=t>0?'visible':'hidden';
-      const goal=managed()?f.target:targets[i];
+      const goal=managed() && !manualPreview ? f.target : targets[i];
       const p=point(clamp(goal/Math.max(1,f.max),0,1));
       r.pointer.setAttribute('cx',p[0]);r.pointer.setAttribute('cy',p[1]);
-      const showTarget=safeFan(f) && goal>=f.min && (managed()?active():!byId('adjust').hidden);
+      const showTarget=safeFan(f) && goal>=f.min && (managed() && !manualPreview?active():!byId('adjust').hidden);
       r.pointer.style.display=showTarget?'':'none';
       r.gauge.title='实测 '+r.rpm.textContent+' RPM'+(showTarget?' · 圆点为目标 '+goal+' RPM':'');
       if (!safeFan(f)) return;
@@ -184,14 +189,18 @@
   // @controls
   // @curve
   // @history
+  // @settings
+  // @preview
   function render(state){
     const wasActive=active();
-    const wasBusy=locked();
+    const wasBusy=locked(),serial=snap?.serial;
     snap=state;
+    if (!snap.smart || snap.serial!==serial || !['active','armed'].includes(snap.phase)) manualPreview=false;
     awaiting=false;
     prefs={visible:snap.visible,showRPM:snap.showRPM,showTemp:!!snap.showTemp,showIcon:snap.showIcon!==false,
       linked:snap.linked,duration:snap.duration,turbo:snap.turbo || 180};
     if (state.history) historyData=state.history;
+    if (state.events) eventData=state.events;
     const n=snap.fans.length;
     const layout=snap.fans.map(f=>f.min+':'+f.max).join('/');
     if(layout!==config || n!==rows.length) {
@@ -209,7 +218,7 @@
         }
       }
     }
-    if(active() && !managed() && (!wasActive || wasBusy) && snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
+    if(active() && !managed() && (!wasActive || wasBusy || serial!==snap.serial) && snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
       targets=snap.fans.map(f=>f.target);
     }
     byId('monitor').hidden=!n;
@@ -222,8 +231,10 @@
     let msg=messages[issue] || '';
     const hasRange=snap.fans.every(safeFan);
     const showControl=(hasRange && !['readOnly','inUse','offline'].includes(snap.eligible)) || active() || locked();
-    byId('adjust').hidden=managed() || !showControl;
-    byId('apply').hidden=managed();
+    byId('adjust').hidden=(managed() && !manualPreview) || !showControl;
+    byId('apply').hidden=managed() && !manualPreview;
+    byId('manualBtn').hidden=!snap.smart || !!snap.testing || manualPreview || (!active() && snap.phase!=='armed');
+    byId('manualCancel').hidden=!manualPreview;
     byId('actions').hidden=!managed() && ((!n && !active() && !locked()) || !showControl);
     byId('link').hidden=n<2;
     if (!n) {
@@ -240,14 +251,29 @@
     byId('mode').dataset.kind=critical?'error':locked()?'busy':active()?'manual':'idle';
     byId('degrees').textContent=snap.temp>0?snap.temp+' °C':['热状态正常','轻度热压力','热压力高','热压力严重'][snap.thermal] || '温度未知';
     if(snap.phase==='authorizing') msg='仅本次调速需要 macOS 管理员确认。不会保存密码。';
+    if (!msg && snap.alert) msg=snap.alert;
     byId('notice').hidden=!msg;
     byId('notice').className=critical?'danger':['expired','sleep','cancelled'].includes(issue)||snap.phase==='authorizing'?'info':'';
     byId('notice').querySelector('span').textContent=msg;
     document.body.classList.toggle('has-notice',!!msg);
     renderPrefs();renderFans();refreshButtons();renderRules(msg);renderModes();renderTest();
+    renderSettings();
     if (page==='historyPage' && state.history) plotHistory();
+    if (page==='eventsPage' && state.events) renderEvents();
     if (page==='curvePage') syncEditor();
   }
+  on('manualBtn',()=>{
+    if (locked() || !canChange()) return;
+    manualPreview=true;
+    targets=snap.fans.map(f=>clamp(Math.max(f.target,f.rpm),f.min,f.max));
+    if (prefs.linked) {
+      const ratio=Math.max(...snap.fans.map((f,i)=>(targets[i]-f.min)/(f.max-f.min)));
+      targets=snap.fans.map(f=>Math.round(f.min+ratio*(f.max-f.min)));
+    }
+    render(snap);
+  });
+  on('manualCancel',()=>{manualPreview=false;render(snap);});
+  on('resume',()=>{if(!locked() && snap.boostLeft) {awaiting=true;refreshButtons();send('resume');}});
   on('options',()=>showPage('settings'));
   on('rulesBtn',()=>showPage('rulesPage'));
   on('backBtn',backPage);
@@ -285,7 +311,7 @@
     send('apply',{rpm:targets.slice(),seconds:prefs.duration});
   });
   document.addEventListener('keydown',e=>{
-    if(e.key==='Escape') {e.preventDefault();if(page!=='main') backPage(); else send('hide');}
+    if(e.key==='Escape') {e.preventDefault();if(page!=='main') backPage(); else if(manualPreview) {manualPreview=false;render(snap);} else send('hide');}
     if (e.metaKey && e.key===',') {e.preventDefault();showPage('settings');}
     if (e.metaKey && e.key.toLowerCase()==='q') {e.preventDefault();send('quit');}
   });

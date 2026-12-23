@@ -5,7 +5,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
-_Static_assert(sizeof(KzRequest) == 116 && sizeof(KzReply) == 204, "unexpected local protocol ABI");
+_Static_assert(sizeof(KzRequest) == 204 && sizeof(KzReply) == 252, "unexpected local protocol ABI");
 
 bool kz_turbo_duration_ok(uint32_t sec) { return sec==60 || sec==180 || sec==300; }
 bool kz_duration_ok(uint32_t sec) { return sec == 300 || sec == 900 || sec == 1800; }
@@ -31,8 +31,11 @@ bool kz_send(int fd, const void *packet, size_t size) {
 
 typedef struct {
     KzService svc;
-    uint64_t lastHeartbeat, expires;
-    KzRequest command;
+    uint64_t lastHeartbeat, expires, boostEnd;
+    KzRequest command, queued, base;
+    KzControl *control;
+    uint32_t serial;
+    bool pending;
     size_t received;
     KzError reason;
     bool stopping, armed, probing;
@@ -46,6 +49,10 @@ typedef struct {
 static bool reply(Link *l, KzState state, KzError reason, uint32_t seconds) {
     KzReply rep = {.protocol=KZ_PROTOCOL,.state=state,.reason=reason,.secondsLeft=seconds,
                    .decision=l->decision,.probe=l->probe};
+    rep.serial=l->serial;
+    if (l->control->active) memcpy(rep.goals,l->control->goals,sizeof(rep.goals));
+    uint64_t now=l->svc.clockMillis();
+    if (l->boostEnd>now) rep.boostLeft=(uint32_t)((l->boostEnd-now+999)/1000);
     return kz_send(l->svc.fd,&rep,sizeof(rep));
 }
 
@@ -76,18 +83,24 @@ static int receive(Link *l) {
             if (l->armed) l->signals=l->command.signals;
             return 0;
         case KZ_ARM:
-            if (l->expires || !kz_duration_ok(l->command.seconds) ||
+            if (l->probing || !kz_duration_ok(l->command.seconds) ||
                 !kz_plan_valid(&l->command.plan) || !kz_signals_valid(l->command.signals))
                 return halt(l,KZ_INVALID);
             return 1;
         case KZ_TURBO:
-            if (l->expires || !kz_turbo_duration_ok(l->command.seconds)) return halt(l,KZ_INVALID);
+            if (l->probing || l->base.action==KZ_TURBO || l->boostEnd ||
+                !kz_turbo_duration_ok(l->command.seconds)) return halt(l,KZ_INVALID);
+            return 1;
+        case KZ_RESUME:
+            // Allow a button press that crosses the automatic end of a boost.
+            if (l->probing || !l->expires || l->base.action==KZ_TURBO || l->command.seconds)
+                return halt(l,KZ_INVALID);
             return 1;
         case KZ_PROBE:
             if (l->expires || l->command.seconds || l->command.count) return halt(l,KZ_INVALID);
             return 1;
         case KZ_APPLY:
-            if (l->armed || l->probing || !kz_duration_ok(l->command.seconds) ||
+            if (l->probing || !kz_duration_ok(l->command.seconds) ||
                 !l->command.count || l->command.count>KZ_MAX_FANS) return halt(l,KZ_INVALID);
             return 1;
         default:
@@ -117,7 +130,13 @@ static bool pause_control(void *ctx,unsigned ms,bool restoring) {
     if (restoring) return true;
     if (!alive(l)) return false;
     // Honour stop and heartbeat even while waiting for firmware.
-    if (receive(l)) return halt(l,KZ_INVALID);
+    // A mode switch can cross an autonomous target update. Keep one such
+    // request without losing stream framing or treating it as a disconnect.
+    if (receive(l)) {
+        if (l->pending) return halt(l,KZ_INVALID);
+        l->queued=l->command;
+        l->pending=true;
+    }
     return !l->stopping;
 }
 
@@ -130,7 +149,8 @@ static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, u
     if (sample.hottest>=KZ_LIMIT_C || sample.thermal>=2) return KZ_HOT;
     KzError previous=control->active ? kz_check(control,true) : KZ_OK;
     if (previous && (previous!=KZ_STALLED || now>=*settle)) return previous;
-    link->decision=kz_policy_step(policy,&link->plan,link->signals,sample.hottest,now);
+    link->decision=link->boostEnd ? (KzDecision){.profile=KZ_MAXIMUM,.percent=100} :
+        kz_policy_step(policy,&link->plan,link->signals,sample.hottest,now);
     int percent=(int)link->decision.percent;
     if (!percent) {
         if (!control->active) return KZ_OK;
@@ -143,6 +163,7 @@ static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, u
     const KzSnapshot *system=control->active ? &control->initial : &sample;
     int rpm[KZ_MAX_FANS]={0};
     kz_policy_goals(system,percent,rpm);
+    for (int i=0;i<system->count;i++) rpm[i]=kz_avoid(&system->fans[i],rpm[i],control->bands[i]);
     if (control->active && memcmp(rpm,control->goals,(size_t)system->count*sizeof(*rpm))==0) return KZ_OK;
     if (!reply(link,KZ_STARTING,KZ_OK,0)) return KZ_DISCONNECTED;
     KzError result=kz_set(control,rpm,system->count);
@@ -190,73 +211,98 @@ static KzError sample_probe(Link *l, KzControl *c) {
     return KZ_OK;
 }
 
+// The helper owns both deadlines. A new command can change the targets or
+// mode, never extend the original grant. A nested boost keeps the original
+// command so that it can be resumed even while the panel is closed.
+static void select_mode(Link *l,KzRequest req,KzPolicy *policy,uint64_t now) {
+    l->serial=req.serial;
+    if (req.action==KZ_RESUME) {
+        l->boostEnd=0;
+    } else if (req.action==KZ_TURBO && l->expires) {
+        uint64_t end=now+(uint64_t)req.seconds*1000;
+        l->boostEnd=end<l->expires?end:l->expires;
+    } else {
+        if (!l->expires) l->expires=now+(uint64_t)req.seconds*1000;
+        l->base=req;
+        l->boostEnd=0;
+        l->armed=req.action!=KZ_APPLY;
+        l->plan=req.action==KZ_ARM ? req.plan : (KzPlan){.profile=KZ_MAXIMUM};
+        l->signals=req.action==KZ_ARM ? req.signals : (KzSignals){0};
+        memcpy(l->control->bands,l->plan.bands,sizeof(l->control->bands));
+        *policy=(KzPolicy){0};
+    }
+    l->decision=(KzDecision){0};
+}
+
+static KzError apply_manual(Link *l,KzControl *c,uint64_t *settle,uint64_t *lastApply) {
+    uint64_t now=l->svc.clockMillis();
+    bool rearm=!c->active;
+    if (c->active) {
+        if (*lastApply && now-*lastApply<300 &&
+            !pause_control(l,(unsigned)(300-(now-*lastApply)),false)) return KZ_CANCELLED;
+        KzError previous=kz_check(c,true);
+        rearm=previous==KZ_OK;
+        if (previous && (previous!=KZ_STALLED || l->svc.clockMillis()>=*settle)) return previous;
+    }
+    KzError reason=kz_set(c,l->base.rpm,(int)l->base.count);
+    if (!reason) {
+        *lastApply=l->svc.clockMillis();
+        if (rearm) *settle=*lastApply+KZ_SETTLE_MS;
+    }
+    return reason;
+}
+
 KzError kz_serve(KzService service) {
     Link link = {.svc=service,.lastHeartbeat=service.clockMillis()};
     KzControl c = {.bus={&link,read_bus,write_bus,temperature,pause_control,service.hardware.appleSilicon}};
+    link.control=&c;
     uint64_t nextCheck=0, settle=0, lastApply=0;
     KzPolicy policy={0};
     while (alive(&link)) {
         struct pollfd poller={.fd=service.fd,.events=POLLIN};
-        int ready=poll(&poller,1,200);
+        int ready=link.pending ? 0 : poll(&poller,1,200);
         if (ready<0 && errno==EINTR) continue;
         if (ready<0) { halt(&link,KZ_DISCONNECTED); break; }
         if (!alive(&link)) break;
-        bool commandReady=ready && receive(&link);
-        if (commandReady && link.command.action==KZ_PROBE) {
+        bool commandReady=link.pending || (ready && receive(&link));
+        if (link.stopping) break;
+        KzRequest req=link.pending ? link.queued : link.command;
+        link.pending=false;
+        uint64_t now=service.clockMillis();
+        bool resume=link.boostEnd && now>=link.boostEnd;
+        if (commandReady && req.action==KZ_PROBE) {
             link.probing=true;
+            link.serial=req.serial;
             if (!reply(&link,KZ_STARTING,KZ_OK,0)) { halt(&link,KZ_DISCONNECTED); break; }
             KzError reason=begin_probe(&link,&c);
             if (link.stopping) break;
             if (reason) { halt(&link,reason); break; }
             nextCheck=service.clockMillis()+1000;
             if (!reply(&link,KZ_ACTIVE,KZ_OK,KZ_PROBE_SECONDS)) { halt(&link,KZ_DISCONNECTED); break; }
-        } else if (commandReady && (link.command.action==KZ_ARM || link.command.action==KZ_TURBO)) {
+        } else if (commandReady || resume) {
+            if (!commandReady) req=(KzRequest){.serial=link.serial,.action=KZ_RESUME};
+            select_mode(&link,req,&policy,now);
+            c.intent=(link.armed || link.boostEnd) ? KZ_SMART_CONTROL : KZ_MANUAL_CONTROL;
             if (!reply(&link,KZ_STARTING,KZ_OK,0)) { halt(&link,KZ_DISCONNECTED); break; }
-            link.armed=true;
-            c.intent=KZ_SMART_CONTROL;
-            if (link.command.action==KZ_TURBO) link.plan.profile=KZ_MAXIMUM;
-            else {
-                link.plan=link.command.plan;
-                link.signals=link.command.signals;
+            if (c.intent==KZ_MANUAL_CONTROL) {
+                KzError reason=apply_manual(&link,&c,&settle,&lastApply);
+                if (link.stopping) break;
+                if (reason) { halt(&link,reason); break; }
             }
-            link.expires=service.clockMillis()+(uint64_t)link.command.seconds*1000;
-        } else if (commandReady) {
-            KzRequest req=link.command;
-            uint64_t now=service.clockMillis();
-            if (!reply(&link,KZ_STARTING,KZ_OK,0)) { halt(&link,KZ_DISCONNECTED); break; }
-            bool rearm=!c.active;
-            if (c.active) {
-                // A second click can legitimately arrive just after confirmation.
-                // Pace the write, still honouring cancellation and the deadline.
-                if (now-lastApply<300 &&
-                    !pause_control(&link,(unsigned)(300-(now-lastApply)),false)) break;
-                KzError previous=kz_check(&c,true);
-                rearm=previous==KZ_OK;
-                // Changing the goal repeatedly must not hide a stopped fan.
-                if (previous && (previous!=KZ_STALLED || service.clockMillis()>=settle)) {
-                    halt(&link,previous); break;
-                }
-            }
-            KzError reason=kz_set(&c,req.rpm,(int)req.count);
-            if (link.stopping) break;
-            if (reason) { halt(&link,reason); break; }
-            lastApply=service.clockMillis();
-            link.expires=lastApply+(uint64_t)req.seconds*1000;
-            if (rearm) settle=lastApply+KZ_SETTLE_MS;
-            nextCheck=lastApply+1000;
-            if (!reply(&link,KZ_ACTIVE,KZ_OK,req.seconds)) { halt(&link,KZ_DISCONNECTED); break; }
+            nextCheck=0;
         }
         if (!alive(&link)) break;
-        uint64_t now=service.clockMillis();
+        now=service.clockMillis();
         if ((link.armed || c.active) && now>=nextCheck) {
             KzError reason=link.probing ? sample_probe(&link,&c) :
-                link.armed ? sample_policy(&link,&c,&policy,&settle) : kz_check(&c,now>=settle);
+                (link.armed || link.boostEnd) ? sample_policy(&link,&c,&policy,&settle) : kz_check(&c,now>=settle);
             if (!alive(&link)) break;
             if (reason) { halt(&link,reason); break; }
             if (link.probing && link.probe.passed==((1u<<link.probe.count)-1u)) {
                 halt(&link,KZ_OK); break;
             }
             now=service.clockMillis();
+            if (now>=link.expires) { halt(&link,link.probing?KZ_STALLED:KZ_EXPIRED); break; }
             nextCheck=now+1000;
             if (!reply(&link,c.active?KZ_ACTIVE:KZ_ARMED,KZ_OK,(uint32_t)((link.expires-now+999)/1000))) {
                 halt(&link,KZ_DISCONNECTED); break;
