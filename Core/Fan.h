@@ -82,6 +82,8 @@ int kz_decode_rpm(const KzValue *value);
 bool kz_encode_rpm(KzValue *value, int rpm);
 int kz_temperature(const KzValue *value);
 KzError kz_scan(const KzBus *bus, KzSnapshot *snapshot);
+// Refresh the idle baseline, retaining safety checks across an armed session.
+KzError kz_preflight(KzControl *control);
 KzError kz_validate(const KzSnapshot *snapshot, const int *rpm, int count);
 KzError kz_set(KzControl *control, const int *rpm, int count);
 KzError kz_start_probe(KzControl *control);

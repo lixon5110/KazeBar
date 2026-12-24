@@ -5,6 +5,8 @@ typedef struct {
     Fake hw;
     struct { int at; uint32_t key; KzValue value; } queue[48];
     int next, last, delay, cancelAt, targetWrites;
+    uint32_t denyReset;
+    bool loseAck;
 } Delayed;
 
 static bool schedule(void *ctx,uint32_t key,const KzValue *value) {
@@ -41,7 +43,49 @@ static KzControl mini(Delayed *d,int delay) {
     c.bus.delay=tick;
     return c;
 }
+// The first release can be refused, or applied without an ACK. With a
+// 2.1-second firmware queue all early readings falsely appear automatic.
+static bool queue_unreliable(void *ctx,uint32_t key,const KzValue *v) {
+    Delayed *d=ctx;
+    if (d->denyReset==KZ_TEST && (key&255)=='d' && v->bytes[0]) return false;
+    if (key==d->denyReset && !v->bytes[0] && !v->bytes[1]) {
+        if (d->loseAck) schedule(ctx,key,v);
+        return false;
+    }
+    return schedule(ctx,key,v);
+}
+
+static void stale_auto(bool apple,int fans,bool shared,bool lost) {
+    Delayed d={.delay=2100,.cancelAt=50,.loseAck=lost};
+    KzControl c=fake_open(&d.hw,apple,fans);
+    c.bus.ctx=&d;
+    c.bus.write=queue_unreliable;
+    c.bus.delay=tick;
+    d.denyReset=shared ? (apple?KZ_TEST:KZ_MASK) : kz_fan_key(fans-1,apple?'m':'M','d');
+    int rpm[2]={2500,2900};
+    if (fans==2) {
+        // Let the first fan appear ready, so both modes can be pending.
+        put(&d.hw,kz_fan_key(0,'T','g'),apple?real(2500):fixed(2500));
+    }
+    CHECK(kz_set(&c,rpm,fans)==KZ_RESTORE);
+    CHECK(kz_claimed(&c) && !c.active && d.next<d.last);
+    CHECK(kz_set(&c,rpm,fans)==KZ_RESTORE);
+    CHECK(tick(&d,3000,true) && d.next==d.last);
+    KzValue *late=look(&d.hw,d.denyReset);
+    CHECK(late && (!!late->bytes[0] || !!late->bytes[1])==!lost);
+    d.denyReset=0;
+    d.delay=100;
+    CHECK(kz_restore(&c) && !kz_claimed(&c) && d.next==d.last);
+    CHECK(!late->bytes[0] && !late->bytes[1]);
+    for (int i=0;i<fans;i++)
+        CHECK(!look(&d.hw,kz_fan_key(i,apple?'m':'M','d'))->bytes[0]);
+}
+
 int main(void) {
+    for (int apple=0;apple<2;apple++) for (int fans=1;fans<=2;fans++)
+        for (int shared=0;shared<2;shared++) for (int lost=0;lost<2;lost++)
+            stale_auto(apple,fans,shared,lost);
+    puts("PASS delayed release: 16 stale auto readings with refused or unacknowledged mode, mask and Ftst resets");
     Delayed d;
     int goal=2500;
     for (int ms=50;ms<=1500;ms+=50) {

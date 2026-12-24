@@ -9,7 +9,7 @@
 #include <unistd.h>
 
 static _Atomic uint64_t now;
-static _Atomic int sensor, stuckFan;
+static _Atomic int sensor, secondary, stuckFan;
 // Simulate a blocked controller call returning after the heartbeat deadline
 // or immediately after the user has cancelled in the GUI.
 static _Atomic int delayedCount, lateTargets;
@@ -46,6 +46,12 @@ static KzIO read_temperature(void *ctx,uint32_t key,KzValue *value) {
     if (key==kz_fan_key(atomic_load(&stuckFan),'A','c')) {
         *value=real(1400); return KZ_FOUND;
     }
+    if (key==KZ_KEY('T','C','0','D')) {
+        int cooler=atomic_load(&secondary);
+        if (!cooler) return KZ_ABSENT;
+        *value=real((float)cooler);
+        return KZ_FOUND;
+    }
     if (key!=TEMP_KEY) return read_fake(ctx,key,value);
     int temp=atomic_load(&sensor);
     if (!temp) return KZ_ABSENT;
@@ -79,7 +85,7 @@ static void start_bus(Harness *h, bool arm, int n, bool mirror, bool writable) {
     h->service=(KzService){h->worker,c.bus,clock_millis,&h->stop};
     atomic_store(&now,10000);
     atomic_store(&delayedCount,0); atomic_store(&lateTargets,0); delayed.fd=-1;delayed.bytes=0;
-    atomic_store(&sensor,48);
+    atomic_store(&sensor,48); atomic_store(&secondary,0);
     atomic_store(&stuckFan,-1);
     atomic_store(&reported[0],-1); atomic_store(&reported[1],-1);
     atomic_store(&nearMax,false); atomic_store(&blockRelease,false);
@@ -428,6 +434,33 @@ static KzReply change(Harness *h,KzRequest req,KzState expected) {
     return r;
 }
 
+// Keep a cooler valid channel throughout. An app launch or switch to
+// manual control must never use it as proof the hotter channel cooled down.
+static void armed_loss(Harness *h,bool arm,int n,bool rearm,bool manual) {
+    start(h,arm,n,true);
+    atomic_store(&sensor,78);
+    atomic_store(&secondary,44);
+    KzRequest rule={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.serial=1,
+        .plan={.profile=KZ_BALANCED,.curve=kz_default_curve()}};
+    change(h,rule,KZ_ARMED);
+    if (rearm) {
+        policy_ping(h,78,true);
+        expect(h,KZ_STARTING);expect(h,KZ_ACTIVE);
+        policy_ping(h,78,false);
+        expect(h,KZ_STARTING);expect(h,KZ_ARMED);
+    }
+    atomic_store(&delayedCount,-1);
+    atomic_store(&sensor,0);
+    if (manual) {
+        KzRequest req=make_request(n);
+        CHECK(kz_send(h->client,&req,sizeof(req)));
+        expect(h,KZ_STARTING);
+    } else policy_ping(h,0,true);
+    end(h,KZ_SENSOR);
+    CHECK(!atomic_load(&lateTargets));
+    if (!rearm) CHECK(!h->fake.writes);
+}
+
 static void live_signals(Harness *h,bool arm,int n) {
     KzRequest smart={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.serial=1,
         .signals.app=KZ_MAXIMUM,.plan={.cooldown=30,.profile=KZ_BALANCED,.curve=kz_default_curve()}};
@@ -718,6 +751,11 @@ static void announce(void) {
 int main(void) {
     signal(SIGPIPE,SIG_IGN);
     announce();
+    Harness waiting;
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++)
+        for (int rearm=0;rearm<2;rearm++) for (int manual=0;manual<2;manual++)
+            armed_loss(&waiting,arm,n,rearm,manual);
+    puts("PASS armed safety: 16 sessions, sensor loss before activation, reactivation and manual switching");
     rejected_packets();
     test_curve();
     Harness h;

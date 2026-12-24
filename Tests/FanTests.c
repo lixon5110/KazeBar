@@ -122,7 +122,11 @@ static void failures(void) {
             CHECK(kz_set(&c,pair,2)==KZ_VERIFY && !kz_claimed(&c));
         }
         c=fake_open(&m,arm,2); m.shadow=true; m.deny=kz_fan_key(0,arm?'m':'M','d');
-        CHECK(kz_set(&c,pair,2)==KZ_WRITE && !kz_claimed(&c));
+        // No release ACK: clear readings alone cannot prove that there are
+        // no manual requests left in the firmware queue.
+        CHECK(kz_set(&c,pair,2)==KZ_RESTORE && kz_claimed(&c));
+        m.deny=0;
+        CHECK(kz_restore(&c) && !kz_claimed(&c));
         c=fake_open(&m,arm,2); m.mirror=true;
         CHECK(kz_set(&c,pair,2)==KZ_OK && kz_check(&c,true)==KZ_OK);
         m.ioError=TEMP_KEY; CHECK(kz_check(&c,true)==KZ_SENSOR);
@@ -272,7 +276,45 @@ static void safety_changes(void) {
     puts("PASS changing hardware: partial sensor loss, updated limits, ownership and verified recovery");
 }
 
+static void idle_hardware(void) {
+    Fake m;
+    int trials=0;
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) {
+        for (int kind=0;kind<6;kind++) {
+            // Provide valid alternative readings: the second scan is valid
+            // on its own but different from the hardware originally armed.
+            KzControl c=fake_open(&m,arm,2);
+            put(&m,KZ_FNUM,byte(n));
+            CHECK(kz_preflight(&c)==KZ_OK && c.initial.count==n && !kz_claimed(&c));
+            switch (kind) {
+                case 0: put(&m,KZ_FNUM,byte(3-n)); break;
+                case 1: put(&m,kz_fan_key(n-1,'M','n'),arm?real(1800):fixed(1800)); break;
+                case 2: put(&m,kz_fan_key(n-1,'M','x'),arm?real(4500):fixed(4500)); break;
+                case 3: put(&m,kz_fan_key(n-1,'T','g'),arm?fixed(1400):real(1400)); break;
+                case 4: m.missing=arm?KZ_TEST:KZ_MASK; break;
+                case 5:
+                    m.missing=kz_fan_key(n-1,arm?'m':'M','d');
+                    if (arm) put(&m,kz_fan_key(n-1,'M','d'),byte(3));
+                    break;
+            }
+            KzSnapshot changed;
+            CHECK(kz_scan(&c.bus,&changed)==KZ_OK);
+            CHECK(kz_set(&c,pair,n)==KZ_VERIFY && !m.writes && !kz_claimed(&c));
+            trials++;
+        }
+        KzControl c=fake_open(&m,arm,n);
+        c.intent=KZ_SMART_CONTROL;
+        CHECK(kz_preflight(&c)==KZ_OK);
+        put(&m,kz_fan_key(0,'T','g'),arm?real(4200):fixed(4200));
+        CHECK(kz_set(&c,pair,n)==KZ_OK && c.goals[0]==4200);
+        CHECK(kz_preflight(&c)==KZ_IN_USE);
+        CHECK(kz_restore(&c));
+    }
+    printf("PASS idle hardware: %d changes rejected, 4 updated system floors retained\n",trials);
+}
+
 int main(void) {
+    idle_hardware();
     safety_changes();
     adaptive_limits();
     encoding(); noWrite(); intel(); silicon(); failures();

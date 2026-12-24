@@ -163,10 +163,10 @@ static bool write_bus(void *ctx,uint32_t key,const KzValue *value) {
 
 static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, uint64_t *settle) {
     KzSnapshot sample;
+    KzError previous=control->active ? kz_check_sample(control,true,&sample) : kz_preflight(control);
     uint64_t now=link->svc.clockMillis();
-    KzError previous=control->active ? kz_check_sample(control,true,&sample) :
-                                      kz_scan(&control->bus,&sample);
     if (previous && (previous!=KZ_STALLED || now>=*settle)) return previous;
+    if (!control->active) sample=control->initial;
     // A temporary override changes only the output. Keep tracking the
     // underlying load, app exits and cooldown on the original timeline.
     KzDecision base=link->armed ?
@@ -176,9 +176,14 @@ static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, u
     if (!percent) {
         if (!control->active) return KZ_OK;
         if (!reply(link,KZ_STARTING,KZ_OK,0)) return KZ_DISCONNECTED;
-        return kz_restore(control) ? KZ_OK : KZ_RESTORE;
+        // The rule remains armed. Keep watching the same hardware even
+        // after returning the fans to macOS between two app launches.
+        uint64_t watched=control->watchedSensors;
+        if (!kz_restore(control)) return KZ_RESTORE;
+        control->watchedSensors=watched;
+        return KZ_OK;
     }
-    const KzSnapshot *system=control->active ? &control->initial : &sample;
+    const KzSnapshot *system=&control->initial;
     int rpm[KZ_MAX_FANS]={0};
     kz_policy_goals(system,percent,rpm);
     for (int i=0;i<system->count;i++) {
@@ -187,7 +192,6 @@ static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, u
         // While behind, permit increases only, keeping the original deadline.
         if (previous==KZ_STALLED && rpm[i]<control->goals[i]) rpm[i]=control->goals[i];
     }
-    if (!control->active) control->watchedSensors=sample.sensors;
     if (control->active && memcmp(rpm,control->goals,(size_t)system->count*sizeof(*rpm))==0) return KZ_OK;
     if (!reply(link,KZ_STARTING,KZ_OK,0)) return KZ_DISCONNECTED;
     KzError result=kz_set(control,rpm,system->count);

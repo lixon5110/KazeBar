@@ -13,7 +13,7 @@ mkdir -p "$bin" "$app/Contents/Resources"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/KazeBar.icns "$app/Contents/Resources/"
 flags=(-arch "$arch" -mmacosx-version-min=13.0 -fobjc-arc -fblocks -std=gnu11 -O2
-       -Wall -Wextra -Werror -Wno-deprecated-declarations -Wl,-dead_strip -I Core -I Native -I "$root")
+       -Wall -Wextra -Werror -Wno-deprecated-declarations '-Wl,-dead_strip' -I Core -I Native -I "$root")
 common=(Native/Hardware.m Native/Channel.c Core/Fan.c Core/Session.c Core/Policy.c Core/SMC.c
         -framework IOKit -framework Foundation)
 gui=(Native/App.m Native/Metrics.m Native/Preferences.m Native/Profiles.m Native/ProfileFiles.m Native/Shortcuts.m Core/Features.c -framework Carbon -framework ServiceManagement -framework Cocoa -framework QuartzCore -framework WebKit -framework UniformTypeIdentifiers)

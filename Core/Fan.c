@@ -192,6 +192,28 @@ KzError kz_scan(const KzBus *b, KzSnapshot *s) {
     return s->status=status;
 }
 
+KzError kz_preflight(KzControl *c) {
+    if (c->active || kz_claimed(c)) return KZ_IN_USE;
+    KzSnapshot s;
+    KzError err=kz_scan(&c->bus,&s);
+    if (err) return err;
+    // An armed app rule can wait minutes before it takes over. A cooler
+    // surviving channel must not hide a sensor or fan that vanished meanwhile.
+    const KzSnapshot *was=&c->initial;
+    if (c->watchedSensors) {
+        if (was->count!=s.count || was->hasTestKey!=s.hasTestKey || was->useMask!=s.useMask)
+            return KZ_VERIFY;
+        for (int i=0;i<s.count;i++) {
+            const KzFan *a=&was->fans[i],*b=&s.fans[i];
+            if (a->minimum!=b->minimum || a->maximum!=b->maximum || a->modeKey!=b->modeKey ||
+                a->targetValue.type!=b->targetValue.type) return KZ_VERIFY;
+        }
+    }
+    err=control_heat(c,s.thermal,s.hottest,s.sensors);
+    if (!err) c->initial=s;
+    return err;
+}
+
 KzError kz_validate(const KzSnapshot *s, const int *rpm, int n) {
     if (n != s->count || n < 1 || n > KZ_MAX_FANS || !rpm) return KZ_INVALID;
     for (int i=0; i<n; ++i) {
@@ -253,20 +275,24 @@ bool kz_restore(KzControl *c) {
     // Explicitly request automatic even when a first read still says auto.
     // 3 is a system-reported state, not a mode the app should force.
     c->restoring=true;
+    // If firmware rejected a release, an unchanged auto reading can still
+    // predate a queued manual command. Require an ACK for each reset AND
+    // stable readback. Always attempt every reset even when one has failed.
+    bool accepted=true;
     for (int i=0;i<c->initial.count;++i) {
         const KzFan *f=&c->initial.fans[i];
-        if ((c->touched & (1u<<i)) && f->modeKey)
-            write_mode(b,f->modeKey,f->modeValue,0);
+        if ((c->touched & (1u<<i)) && f->modeKey && !write_mode(b,f->modeKey,f->modeValue,0))
+            accepted=false;
     }
-    if (c->maskBits) set_mask(b,c->maskBits,false);
-    if (c->touchedTest) write_mode(b,KZ_TEST,c->initial.testValue,0);
+    if (c->maskBits && !set_mask(b,c->maskBits,false)) accepted=false;
+    if (c->touchedTest && !write_mode(b,KZ_TEST,c->initial.testValue,0)) accepted=false;
     c->restoring=false;
     // Require stable readback after the normal SMC propagation delay.
     bool previous=false;
     for (unsigned poll=1;poll<=9;++poll) {
         if (!b->delay(b->ctx,200,true)) return false;
         bool clear=released(c);
-        if (poll>=9 && clear && previous) {
+        if (poll>=9 && accepted && clear && previous) {
             c->touched=c->maskBits=0;
             c->touchedTest=false;
             return true;
@@ -436,8 +462,7 @@ static KzError commit_goals(KzControl *c, const int *rpm, int n, KzError err) {
 
 KzError kz_set(KzControl *c,const int *rpm,int n) {
     if (!c->active && kz_claimed(c)) return KZ_RESTORE;
-    KzError err=c->active ? kz_check(c,false) : kz_scan(&c->bus,&c->initial);
-    if (!err && !c->active) err=control_heat(c,c->initial.thermal,c->initial.hottest,c->initial.sensors);
+    KzError err=c->active ? kz_check(c,false) : kz_preflight(c);
     if (!err && c->intent==KZ_SMART_CONTROL && !kz_validate(&c->initial,rpm,n)) {
         // The firmware can raise demand between the policy sample and this
         // preflight. Preserve the most recent system floor before taking over.
@@ -459,9 +484,7 @@ KzError kz_start_probe(KzControl *c) {
     c->intent=KZ_PROBE_CONTROL;
     c->watchedSensors=0;
     KzSnapshot *s=&c->initial;
-    KzError err=kz_scan(&c->bus,s);
-    if (err) return err;
-    err=control_heat(c,s->thermal,s->hottest,s->sensors);
+    KzError err=kz_preflight(c);
     if (err) return err;
     // Take the baseline and calculate the step from the same fresh scan.
     // Refuse the entire test before claiming any fan if one lacks headroom.

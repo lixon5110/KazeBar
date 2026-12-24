@@ -4,7 +4,11 @@ set -euo pipefail
 test "$(id -u)" != 0
 testdir=$(/usr/bin/mktemp -d "$PWD/.build/guard-check.XXXXXXXX")
 name="$testdir/风扇测试 'KazeBar'"
-trap '/bin/rm -f "$name" "$testdir/ran" "$testdir/link"; /bin/rmdir "$testdir"' EXIT
+clean_guard_fixture() {
+    /bin/rm -f "$name" "$testdir/ran" "$testdir/link"
+    /bin/rmdir "$testdir"
+}
+trap clean_guard_fixture EXIT
 cat > "$name" <<'PROBE'
 #!/bin/sh
 test "$2" = "some test data" && test "$3" = "123" || exit 1
