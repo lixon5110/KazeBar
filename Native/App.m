@@ -1058,13 +1058,27 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     _stopReason=KZ_OK;
     [self phase:Authorizing];[self setPolling:YES];
 }
+- (void)writeFailed {
+    // A deadline may close the guard's end just as the GUI sends a ping.
+    // The final verified restore reply can still be buffered. Close only our
+    // write direction so the guard sees EOF, and let tick consume the reply
+    // or apply the same failure/timeout handling as an explicit stop.
+    if (_phase==Authorizing) {
+        // No complete command has been delivered yet.
+        [self finish:KZ_DISCONNECTED];
+        return;
+    }
+    if (_peer>=0) shutdown(_peer,SHUT_WR);
+    _pendingStart=NO;
+    [self phase:Ending];
+}
 - (void)submit { [self submitRequest:_wanted]; }
 - (void)submitRequest:(KzRequest)request {
     _pendingStart=YES;
     _lastPing=_lastReply=kz_millis();
     request.serial=++_serial;
     request.signals=[self currentSignals];
-    if (!kz_send(_peer,&request,sizeof(request))) { [self finish:KZ_UNCONFIRMED];return; }
+    if (!kz_send(_peer,&request,sizeof(request))) { [self writeFailed];return; }
     [self phase:Starting];
 }
 - (void)reset:(id)sender {
@@ -1081,7 +1095,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         return;
     }
     KzRequest cmd={.protocol=KZ_PROTOCOL,.action=KZ_STOP};
-    if (!kz_send(_peer,&cmd,sizeof(cmd))) { [self finish:KZ_UNCONFIRMED];return; }
+    if (!kz_send(_peer,&cmd,sizeof(cmd))) { [self writeFailed];return; }
     [self phase:Ending];
 }
 - (void)finish:(KzError)reason {
@@ -1191,7 +1205,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         }
         if (_phase!=Ending && now>=_lastPing && now-_lastPing>=950) {
             KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals=[self currentSignals]};
-            if (!kz_send(_peer,&ping,sizeof(ping))) { [self finish:KZ_UNCONFIRMED];return; }
+            if (!kz_send(_peer,&ping,sizeof(ping))) { [self writeFailed];return; }
             _lastPing=now;
         }
         if ((_phase==Ending && now>=_phaseTime && now-_phaseTime>15000) ||

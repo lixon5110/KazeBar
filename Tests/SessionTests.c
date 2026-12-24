@@ -1,6 +1,7 @@
 #include "Fake.h"
 #include "Session.h"
 #include "Policy.h"
+#include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -136,6 +137,24 @@ static void action(Harness *h,KzAction a) {
     CHECK(kz_send(h->client,&req,sizeof(req)));
 }
 
+static void reach_deadline(Harness *h,unsigned millis,bool late) {
+    atomic_fetch_add(&now,millis);
+    if (late) {
+        // Guarantee the guard has acted on the deadline before the GUI
+        // attempts to send. Keep the final replies buffered for end().
+        struct pollfd response={.fd=h->client,.events=POLLIN};
+        CHECK(poll(&response,1,2500)>0);
+        CHECK(!shutdown(h->client,SHUT_WR) || errno==ENOTCONN);
+    }
+    // The guard owns this timer and may already have closed before we wake
+    // poll(). In both orders, callers still require ENDING, ENDED and the
+    // exact reason, verified automatic mode and a successful thread join.
+    KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING};
+    bool delivered=kz_send(h->client,&ping,sizeof(ping));
+    if (!delivered) CHECK(errno==EPIPE || errno==ENOTCONN || errno==ECONNRESET);
+    if (late) CHECK(!delivered);
+}
+
 static void end(Harness *h,KzError why) {
     expect(h,KZ_ENDING);
     CHECK(expect(h,KZ_ENDED).reason==(uint32_t)why);
@@ -248,7 +267,7 @@ static void probes(Harness *h, bool arm, int n) {
         rep=expect(h,KZ_ACTIVE);
         if (i>=2) CHECK(rep.probe.passed==(n==2?1u:0u));
     }
-    advance(h);
+    reach_deadline(h,1100,false);
     expect(h,KZ_ENDING);
     rep=expect(h,KZ_ENDED);
     CHECK(rep.reason==KZ_STALLED && rep.probe.restored && rep.probe.passed==(n==2?1u:0u));
@@ -312,7 +331,7 @@ static void modes(Harness *h, bool arm, int n) {
             action(h,KZ_PING);
             CHECK(expect(h,KZ_ACTIVE).secondsLeft==seconds[k]-4*(i+1));
         }
-        atomic_fetch_add(&now,4000); action(h,KZ_PING);
+        reach_deadline(h,4000,k==0);
         end(h,KZ_EXPIRED);
         for (int i=0;i<n;i++)
             CHECK(kz_decode_rpm(look(&h->fake,kz_fan_key(i,'A','c')))==(arm?6100:6000)+i);
@@ -512,7 +531,7 @@ static void switches(Harness *h,bool arm,int n) {
     for (int i=1;i<75;i++) {
         atomic_fetch_add(&now,4000);action(h,KZ_PING);expect(h,KZ_ACTIVE);
     }
-    atomic_fetch_add(&now,4000);action(h,KZ_PING);end(h,KZ_EXPIRED);
+    reach_deadline(h,4000,false);end(h,KZ_EXPIRED);
 
     start(h,arm,n,true); apply(h,n);
     change(h,boost,KZ_ACTIVE);
@@ -747,6 +766,10 @@ int main(void) {
         }
         end(&h,KZ_STALLED);
 
+        // A failed GUI write must leave the read direction available for
+        // the guard to report a completed restoration.
+        start(&h,arm,n,true); apply(&h,n);
+        CHECK(!shutdown(h.client,SHUT_WR));end(&h,KZ_DISCONNECTED);
         start(&h,arm,n,true); apply(&h,n); close(h.client); h.client=-1;
         finished(&h,KZ_DISCONNECTED);
 
@@ -765,7 +788,7 @@ int main(void) {
             atomic_fetch_add(&now,4000); action(&h,KZ_PING);
             CHECK(expect(&h,KZ_ACTIVE).secondsLeft==(uint32_t)(300-i*4));
         }
-        atomic_fetch_add(&now,4000); action(&h,KZ_PING); end(&h,KZ_EXPIRED);
+        reach_deadline(&h,4000,false); end(&h,KZ_EXPIRED);
 
         start(&h,arm,n,true);
         KzRequest bad=make_request(n); bad.seconds=UINT32_MAX;
@@ -808,6 +831,6 @@ int main(void) {
     printf("PASS gradual response: %d sessions with different spin-up times and transient readings\n",cases);
     puts("PASS self-test: 40 sessions, one/two fans, partial response, heat, headroom and failed restore");
     puts("PASS presets: 24 sessions, fixed turbo limits, power, app override, GPU and malformed plans");
-    puts("PASS IPC: 44 one/two-fan sessions, rapid edits, stop, timeout, disconnect, stall, expiry, malformed input");
+    puts("PASS IPC: 48 one/two-fan sessions, rapid edits, stop, timeout, disconnect, stall, expiry, malformed input");
     puts("PASS smart cooling: 12 one/two-fan sessions, max override, cooldown, re-arm, heat and sensor loss");
 }

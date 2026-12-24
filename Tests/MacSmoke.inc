@@ -313,6 +313,19 @@
         close(pair[1]);
         [self report:KZ_OK];
     }
+    // Reproduce the guard completing just before the GUI's last write.
+    int ended[2];
+    if (socketpair(AF_UNIX,SOCK_STREAM,0,ended)) exit(72);
+    _peer=ended[0];_phase=Active;
+    KzReply finalReply={.protocol=KZ_PROTOCOL,.state=KZ_ENDED,.reason=KZ_EXPIRED,.serial=_serial};
+    if (!kz_send(ended[1],&finalReply,sizeof(finalReply)) || shutdown(_peer,SHUT_WR)) exit(73);
+    close(ended[1]);
+    [self stop:KZ_OK];
+    if (_phase!=Ending || _peer<0) exit(74);
+    [self tick:nil];
+    if (_phase!=Idle || _peer!=-1 || _issue!=KZ_EXPIRED) exit(75);
+    [self report:KZ_OK];
+    puts("PASS native late write: consumed the verified final reply after send failed");
     _sampleAt=0;
     if ([self canStartControl]) exit(66);
     [self smokeFixtures:KAZE_TEST_FANS];
