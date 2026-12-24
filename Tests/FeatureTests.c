@@ -21,6 +21,10 @@ static void gate(void) {
         CHECK(kz_night(i,60,90)==(i>=60 && i<90));
         CHECK(!kz_night(i,60,60));
     }
+    CHECK(!kz_load_step(&g,101,35,99000) && !g.ready);
+    CHECK(!kz_load_step(&g,90,0,100000) && !kz_load_step(&g,90,0,95000));
+    CHECK(g.since==95000 && !g.high);
+    CHECK(!kz_night(0,-1,30) && !kz_night(1200,600,-1) && !kz_night(0,720,1440));
     CHECK(!kz_night(-1,1200,30) && !kz_night(1440,1200,30) && !kz_night(20,1500,30));
     KzPolicy p={0};
     KzPlan plan={.profile=KZ_BALANCED,.curve=kz_default_curve()};
@@ -61,6 +65,39 @@ static void acoustics(void) {
     plan.bands[0]=(KzBand){100,100}; CHECK(!kz_plan_valid(&plan));
     plan.bands[0]=(KzBand){100,INT32_MAX}; CHECK(!kz_plan_valid(&plan));
     plan.bands[0]=(KzBand){100,400}; CHECK(kz_plan_valid(&plan));
+}
+
+static void bad_telemetry(void) {
+    KzMonitor m={0};
+    KzSnapshot s={.count=1,.hottest=65,.fans={{.minimum=1200,.maximum=6000,.target=3100,.rpm=0}}};
+    s.status=KZ_IN_USE;
+    for (int i=0;i<20;i++) CHECK(!kz_monitor(&m,&s,false,i*1000).symptom);
+    for (int i=0;i<=8;i++) kz_monitor(&m,&s,true,i*1000);
+    CHECK(kz_monitor(&m,&s,true,9000).symptom==KZ_STOPPED);
+    CHECK(!kz_monitor(&m,&s,true,1000).symptom); // clock moved backwards
+    s.status=KZ_READ_ONLY;
+    CHECK(!kz_monitor(&m,&s,true,1200).symptom);
+    s.status=KZ_OK;
+    CHECK(!kz_monitor(&m,&s,true,2000).symptom);
+    CHECK(!kz_monitor(&m,&s,false,3000).symptom && m.since==3000);
+    CHECK(!kz_monitor(&m,&s,false,12100).symptom && m.since==12100);
+    KzFan invalid[]={
+        {.minimum=1200,.maximum=6000,.target=3100,.rpm=-1},
+        {.minimum=0,.maximum=6000,.target=3100},
+        {.minimum=1200,.maximum=1200,.target=1200},
+        {.minimum=1200,.maximum=6000,.target=6100},
+        {.minimum=1200,.maximum=INT32_MAX,.target=3100}
+    };
+    for (size_t j=0;j<sizeof(invalid)/sizeof(*invalid);j++) {
+        s.fans[0]=invalid[j];
+        for (int i=0;i<15;i++) CHECK(!kz_monitor(&m,&s,true,i*1000).symptom);
+    }
+    s.fans[0]=(KzFan){.minimum=1200,.maximum=6000,.target=1200,.rpm=0};
+    for (int i=0;i<=20;i++) CHECK(!kz_monitor(&m,&s,false,i*1000).symptom);
+    s.count=0;CHECK(!kz_monitor(&m,&s,true,0).symptom);
+    s.count=KZ_MAX_FANS+1;CHECK(!kz_monitor(&m,&s,true,0).symptom);
+    int32_t goals[KZ_MAX_FANS]={0};
+    CHECK(!kz_nudge(&s,goals,-1,1,true));
 }
 
 static void monitoring(void) {
@@ -113,6 +150,6 @@ static void monitoring(void) {
 }
 
 int main(void) {
-    gate(); acoustics(); monitoring();
+    gate(); acoustics(); monitoring(); bad_telemetry();
     puts("PASS features: sustained load, night, separate safe bands, idle stop, unequal targets, linked wheel");
 }

@@ -58,3 +58,7 @@ faults:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Tests/FaultTests.c -o $(BUILD)/faults
 	$(BUILD)/faults
+
+.PHONY: coverage
+coverage:
+	bash Tests/Coverage.sh

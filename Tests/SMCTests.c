@@ -34,7 +34,48 @@ static KzIO bus_read(void *ctx,uint32_t key,KzValue *v) {return kz_smc_read(ctx,
 static bool bus_write(void *ctx,uint32_t key,const KzValue *v) {return kz_smc_write(ctx,key,v);}
 static int thermal(void *ctx) { (void)ctx;return 0; }
 static bool pause_ok(void *ctx,unsigned ms,bool restoring) { (void)ctx;(void)ms;(void)restoring;return true; }
+static void malformed_keys(void) {
+    Transport t={0};
+    fake_open(&t.fake,true,2);
+    KzSMC smc={.context=&t};
+    KzValue value;
+    CHECK(kz_smc_read(&smc,KZ_FNUM,&value)==KZ_IO_ERROR);
+    smc.call=emulate;
+    CHECK(kz_smc_read(&smc,0,&value)==KZ_IO_ERROR);
+    put(&t.fake,1,(KzValue){.size=2});
+    CHECK(kz_smc_read(&smc,1,&value)==KZ_IO_ERROR);
+    // Filling the optional-key cache must not prevent real reads.
+    for (uint32_t key=100;key<245;key++) CHECK(kz_smc_read(&smc,key,&value)==KZ_ABSENT);
+    CHECK(smc.count==sizeof(smc.metadata)/sizeof(smc.metadata[0]));
+    CHECK(kz_smc_read(&smc,KZ_FNUM,&value)==KZ_FOUND && value.bytes[0]==2);
+    uint32_t mode=kz_fan_key(0,'m','d'),target=kz_fan_key(0,'T','g');
+    int before=t.calls;
+    KzValue bad=byte(2);
+    CHECK(!kz_smc_write(&smc,KZ_MASK,&bad));
+    CHECK(!kz_smc_write(&smc,mode,&bad));
+    CHECK(!kz_smc_write(&smc,target,&bad));
+    CHECK(!kz_smc_write(&smc,KZ_FNUM,&bad));
+    bad=(KzValue){.type=KZ_U16,.size=1};
+    CHECK(!kz_smc_write(&smc,KZ_MASK,&bad));
+    CHECK(!kz_smc_write(&smc,KZ_TEST,&bad));
+    CHECK(!kz_smc_write(&smc,mode,&bad));
+    bad=(KzValue){.type=KZ_FLAG,.size=2};
+    CHECK(!kz_smc_write(&smc,KZ_TEST,&bad));
+    CHECK(!kz_smc_write(&smc,mode,&bad));
+    bad=real(NAN);
+    CHECK(!kz_smc_write(&smc,target,&bad));
+    CHECK(t.calls==before);
+    bad=fixed(3000);
+    CHECK(!kz_smc_write(&smc,target,&bad)); // wrong size
+    CHECK(!kz_smc_write(&smc,kz_fan_key(9,'T','g'),&bad)); // nonexistent fan
+    bad=(KzValue){.type=KZ_FLAG,.size=1};
+    CHECK(!kz_smc_write(&smc,mode,&bad)); // wrong type
+    put(&t.fake,mode,bad);
+    put(&t.fake,KZ_TEST,bad);
+    CHECK(kz_smc_write(&smc,mode,&bad) && kz_smc_write(&smc,KZ_TEST,&bad));
+}
 int main(void) {
+    malformed_keys();
     for (int a=0;a<2;a++) {
         Transport t={0};
         fake_open(&t.fake,a,2);

@@ -73,9 +73,17 @@ int main(void) {
         CHECK(!look(&d.hw,KZ_MASK)->bytes[1] && look(&d.hw,KZ_MASK)->bytes[0]==128);
         CHECK(d.next==d.last);
     }
-    KzControl c=mini(&d,1600);
+    // A matching target does not guarantee the manual mode has propagated.
+    // Wait for mode readback without resending the acknowledged target.
+    KzControl c=mini(&d,700);
+    put(&d.hw,kz_fan_key(0,'T','g'),real((float)goal));
+    CHECK(kz_set(&c,&goal,1)==KZ_OK && d.hw.delayTotal>=700);
+    CHECK(kz_check(&c,true)==KZ_OK && d.targetWrites==1);
+    CHECK(kz_restore(&c) && d.next==d.last);
+
+    c=mini(&d,1600);
     CHECK(kz_set(&c,&goal,1)==KZ_VERIFY);
     CHECK(!look(&d.hw,kz_fan_key(0,'M','d'))->bytes[0]);
     CHECK(d.targetWrites==1 && d.next==d.last);
-    puts("PASS delayed SMC: 91 delayed write, two-fan mask, cancellation and timeout scenarios");
+    puts("PASS delayed SMC: 92 delayed write, two-fan mask, cancellation and timeout scenarios");
 }

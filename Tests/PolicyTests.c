@@ -8,6 +8,10 @@ static KzPlan make_plan(void) {
 
 static void boundaries(void) {
     KzPlan plan=make_plan();
+    CHECK(!kz_plan_valid(NULL) && !kz_curve_valid(NULL));
+    plan.cooldown=120;CHECK(kz_plan_valid(&plan));
+    plan.bands[0]=(KzBand){0,500};CHECK(!kz_plan_valid(&plan));
+    plan=make_plan();
     CHECK(kz_plan_valid(&plan));
     plan.curve=(KzCurve){{40,43,46,49},{20,20,20,100}};
     CHECK(kz_plan_valid(&plan));

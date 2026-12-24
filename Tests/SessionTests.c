@@ -11,7 +11,13 @@ static _Atomic uint64_t now;
 static _Atomic int sensor, stuckFan;
 // Simulate a blocked controller call returning after the heartbeat deadline
 // or immediately after the user has cancelled in the GUI.
-static _Atomic int delayedCount, cancelSocket, lateTargets, pendingPings;
+static _Atomic int delayedCount, lateTargets;
+// Published to the worker by the atomic store to delayedCount.
+static struct {
+    int fd;
+    size_t bytes;
+    KzRequest commands[32];
+} delayed;
 static _Atomic int reported[2];
 static _Atomic bool blockRelease, nearMax;
 static bool write_control(void *ctx,uint32_t key,const KzValue *value) {
@@ -23,14 +29,9 @@ static bool write_control(void *ctx,uint32_t key,const KzValue *value) {
 static uint64_t clock_millis(void) { return atomic_load(&now); }
 static KzIO read_temperature(void *ctx,uint32_t key,KzValue *value) {
     if (key==KZ_FNUM && atomic_load(&delayedCount)>0 && atomic_fetch_sub(&delayedCount,1)==1) {
-        int client=atomic_load(&cancelSocket);
-        if (client<0) atomic_fetch_add(&now,KZ_DEADMAN_MS);
-        else {
-            KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING};
-            for (int i=0;i<atomic_load(&pendingPings);i++) CHECK(kz_send(client,&ping,sizeof(ping)));
-            KzRequest stop={.protocol=KZ_PROTOCOL,.action=KZ_STOP};
-            CHECK(kz_send(client,&stop,atomic_load(&pendingPings)<0?3:sizeof(stop)));
-        }
+        if (delayed.fd<0) atomic_fetch_add(&now,KZ_DEADMAN_MS);
+        else if (!delayed.bytes) CHECK(!shutdown(delayed.fd,SHUT_WR));
+        else CHECK(kz_send(delayed.fd,delayed.commands,delayed.bytes));
         atomic_store(&delayedCount,-1);
     }
     for (int fan=0;fan<2;fan++) {
@@ -76,7 +77,7 @@ static void start_bus(Harness *h, bool arm, int n, bool mirror, bool writable) {
     h->fake.mirror=mirror;
     h->service=(KzService){h->worker,c.bus,clock_millis,&h->stop};
     atomic_store(&now,10000);
-    atomic_store(&delayedCount,0); atomic_store(&lateTargets,0); atomic_store(&cancelSocket,-1);
+    atomic_store(&delayedCount,0); atomic_store(&lateTargets,0); delayed.fd=-1;delayed.bytes=0;
     atomic_store(&sensor,48);
     atomic_store(&stuckFan,-1);
     atomic_store(&reported[0],-1); atomic_store(&reported[1],-1);
@@ -575,8 +576,13 @@ static void rising_while_settling(Harness *h,bool arm,int n) {
 
 static void late_write(Harness *h,bool arm,int n,int cancel) {
     start(h,arm,n,true);
-    if (cancel) atomic_store(&cancelSocket,h->client);
-    atomic_store(&pendingPings,cancel==3?-1:cancel==2?3:0);
+    if (cancel) {
+        delayed.fd=h->client;
+        int index=cancel==2 ? 3 : 0;
+        for (int i=0;i<index;i++) delayed.commands[i]=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_PING};
+        delayed.commands[index]=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_STOP};
+        delayed.bytes=cancel==3 ? 3 : (size_t)(index+1)*sizeof(KzRequest);
+    }
     // First FNum is the scan. The next occurs between claiming the mode
     // and sending the target, as the last step of the range check.
     atomic_store(&delayedCount,2);
@@ -585,6 +591,92 @@ static void late_write(Harness *h,bool arm,int n,int cancel) {
     expect(h,KZ_STARTING);
     end(h,cancel==1 || cancel==2 ? KZ_OK : KZ_DISCONNECTED);
     CHECK(atomic_load(&delayedCount)==-1 && atomic_load(&lateTargets)==0);
+}
+
+static void queued_control(Harness *h,bool arm,int n) {
+    KzRequest request=make_request(n);
+    request.serial=1;
+    for (int count=1;count<=2;count++) {
+        start(h,arm,n,true);
+        delayed.fd=h->client;
+        delayed.commands[0]=request;
+        delayed.commands[0].serial=2;
+        delayed.commands[0].rpm[0]=3300;
+        delayed.commands[1]=request;
+        delayed.bytes=(size_t)count*sizeof(KzRequest);
+        atomic_store(&delayedCount,2);
+        CHECK(kz_send(h->client,&request,sizeof(request)));
+        expect(h,KZ_STARTING);
+        if (count==1) {
+            CHECK(expect(h,KZ_ACTIVE).serial==1);
+            CHECK(expect(h,KZ_STARTING).serial==2);
+            KzReply result=expect(h,KZ_ACTIVE);
+            CHECK(result.serial==2 && result.goals[0]==3300);
+            action(h,KZ_STOP);end(h,KZ_OK);
+        } else {
+            end(h,KZ_INVALID);
+            CHECK(!atomic_load(&lateTargets));
+        }
+    }
+    start(h,arm,n,true);
+    delayed.fd=h->client;
+    for (int i=0;i<32;i++) delayed.commands[i]=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_PING};
+    delayed.bytes=sizeof(delayed.commands);
+    int capacity=65536;
+    CHECK(!setsockopt(h->client,SOL_SOCKET,SO_SNDBUF,&capacity,sizeof(capacity)));
+    CHECK(!setsockopt(h->worker,SOL_SOCKET,SO_RCVBUF,&capacity,sizeof(capacity)));
+    atomic_store(&delayedCount,2);
+    CHECK(kz_send(h->client,&request,sizeof(request)));
+    expect(h,KZ_STARTING);end(h,KZ_INVALID);
+    CHECK(!atomic_load(&lateTargets));
+
+    start(h,arm,n,true);
+    // Drop the outgoing response only, during the first verification scan.
+    delayed.fd=h->worker;
+    atomic_store(&delayedCount,n+3);
+    CHECK(kz_send(h->client,&request,sizeof(request)));
+    expect(h,KZ_STARTING);
+    finished(h,KZ_DISCONNECTED);
+
+    start(h,arm,n,true);
+    action(h,(KzAction)999);
+    end(h,KZ_INVALID);
+    CHECK(!h->fake.writes);
+}
+
+static void rejected_packets(void) {
+    Harness h;
+    const KzRequest rejected[]={
+        {.protocol=KZ_PROTOCOL-1,.action=KZ_APPLY,.seconds=300,.count=1,.rpm={2700}},
+        {.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals.night=2},
+        {.protocol=KZ_PROTOCOL,.action=KZ_APPLY,.seconds=300,.count=0},
+        {.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=60},
+        {.protocol=KZ_PROTOCOL,.action=KZ_TURBO,.seconds=60,.signals.gpu=101},
+        {.protocol=KZ_PROTOCOL,.action=KZ_PROBE,.seconds=5},
+        {.protocol=KZ_PROTOCOL,.action=KZ_PROBE,.count=1},
+        {.protocol=KZ_PROTOCOL,.action=KZ_RESUME}
+    };
+    for (size_t i=0;i<sizeof(rejected)/sizeof(*rejected);i++) {
+        start(&h,true,1,true);
+        CHECK(kz_send(h.client,&rejected[i],sizeof(KzRequest)));
+        end(&h,KZ_INVALID);CHECK(!h.fake.writes);
+    }
+    KzRequest frame;
+    size_t received=sizeof(frame);
+    CHECK(kz_receive(-1,&frame,sizeof(frame),&received)<0);
+    received=0;
+    CHECK(kz_receive(-1,&frame,sizeof(frame),&received)<0 && !received);
+    // The signal may arrive after connect but before the first command.
+    volatile sig_atomic_t interrupted=1;
+    int pair[2];
+    CHECK(!socketpair(AF_UNIX,SOCK_STREAM,0,pair));
+    h.client=pair[0];
+    KzControl c=fake_open(&h.fake,false,1);
+    CHECK(kz_serve((KzService){pair[1],c.bus,clock_millis,&interrupted})==KZ_CANCELLED);
+    expect(&h,KZ_ENDING);CHECK(expect(&h,KZ_ENDED).reason==KZ_CANCELLED);
+    close(pair[0]);close(pair[1]);
+    CHECK(!h.fake.writes);
+    puts("PASS invalid packets: protocol version, malformed actions, incomplete buffers and pre-start interrupt");
 }
 
 static void announce(void) {
@@ -607,6 +699,7 @@ static void announce(void) {
 int main(void) {
     signal(SIGPIPE,SIG_IGN);
     announce();
+    rejected_packets();
     test_curve();
     Harness h;
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) {
@@ -617,6 +710,8 @@ int main(void) {
         CHECK(!h.fake.writes);
     }
     puts("PASS read-only bus: 4 sessions, no writable callback and zero hardware writes");
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) queued_control(&h,arm,n);
+    puts("PASS in-flight messages: 20 sessions, queued change, excess requests, broken reply and unknown action");
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) for (int stop=0;stop<4;stop++)
         late_write(&h,arm,n,stop);
     puts("PASS delayed preflight: 16 sessions, cancellation, queued heartbeats, partial messages and timeout before target writes");

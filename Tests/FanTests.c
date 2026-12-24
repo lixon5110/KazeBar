@@ -20,6 +20,7 @@ static void encoding(void) {
     v.size=2; CHECK(kz_decode_rpm(&v)==-1 && !kz_encode_rpm(&v,1400));
     v=fixed(1234); CHECK(!kz_encode_rpm(&v,0) && !kz_encode_rpm(&v,16384));
     v=word(1210); CHECK(kz_decode_rpm(&v)==1210 && !kz_encode_rpm(&v,1210));
+    v=word(42); CHECK(kz_temperature(&v)==-1);
     v=word(82*256+128); v.type=KZ_SP78; CHECK(kz_temperature(&v)==83);
     v.bytes[0]=255; CHECK(kz_temperature(&v)==-1);
     CHECK(!kz_fan_key(-1,'M','d') && !kz_fan_key(10,'M','d'));
