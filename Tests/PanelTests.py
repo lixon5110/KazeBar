@@ -323,6 +323,12 @@ def test(browser, name):
     for i in range(100):
         show(2,temp=40+i%20,thermal=0)
     assert get('.dial').count()==2 and get('.number').count()==2
+    transitions=(ROOT/'Tests'/'PanelTransitions.js').read_text()
+    for scheme in ['light','dark']:
+        page.emulate_media(color_scheme=scheme)
+        stats=page.evaluate(transitions,fixture(10))
+        assert stats['blocked']>1800 and stats['applied']>10 and stats['canStop']>1000,stats
+        print(f'PASS {name} {scheme}: 2400 panel transitions, {stats}')
     assert not errors,errors
     page.close()
     print(f'PASS {name} {browser.version}: {cases} layouts, keyboard, pointer, independent/link, privacy, presets, rules, curve drag, history, probe, 100 live refreshes')

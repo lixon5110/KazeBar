@@ -73,7 +73,7 @@ typedef struct {
     KzSnapshot initial;
     uint64_t watchedSensors;
     uint16_t touched, maskBits;
-    bool touchedTest, active;
+    bool touchedTest, active, restoring;
     int goals[KZ_MAX_FANS];
 } KzControl;
 

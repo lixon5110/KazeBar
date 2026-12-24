@@ -9,14 +9,30 @@
 
 static _Atomic uint64_t now;
 static _Atomic int sensor, stuckFan;
+// Simulate a blocked controller call returning after the heartbeat deadline
+// or immediately after the user has cancelled in the GUI.
+static _Atomic int delayedCount, cancelSocket, lateTargets, pendingPings;
 static _Atomic int reported[2];
 static _Atomic bool blockRelease, nearMax;
 static bool write_control(void *ctx,uint32_t key,const KzValue *value) {
+    if (atomic_load(&delayedCount)==-1 && (key&65535)==('T'<<8|'g'))
+        atomic_fetch_add(&lateTargets,1);
     if (atomic_load(&blockRelease) && (key==KZ_MASK || (key & 255)=='d')) return false;
     return write_fake(ctx,key,value);
 }
 static uint64_t clock_millis(void) { return atomic_load(&now); }
 static KzIO read_temperature(void *ctx,uint32_t key,KzValue *value) {
+    if (key==KZ_FNUM && atomic_load(&delayedCount)>0 && atomic_fetch_sub(&delayedCount,1)==1) {
+        int client=atomic_load(&cancelSocket);
+        if (client<0) atomic_fetch_add(&now,KZ_DEADMAN_MS);
+        else {
+            KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING};
+            for (int i=0;i<atomic_load(&pendingPings);i++) CHECK(kz_send(client,&ping,sizeof(ping)));
+            KzRequest stop={.protocol=KZ_PROTOCOL,.action=KZ_STOP};
+            CHECK(kz_send(client,&stop,atomic_load(&pendingPings)<0?3:sizeof(stop)));
+        }
+        atomic_store(&delayedCount,-1);
+    }
     for (int fan=0;fan<2;fan++) {
         if (key==kz_fan_key(fan,'A','c') && atomic_load(&reported[fan])>=0) {
             *value=real((float)atomic_load(&reported[fan]));return KZ_FOUND;
@@ -50,7 +66,7 @@ static void *serve(void *arg) {
     return NULL;
 }
 
-static void start(Harness *h, bool arm, int n, bool mirror) {
+static void start_bus(Harness *h, bool arm, int n, bool mirror, bool writable) {
     *h=(Harness){0};
     int sockets[2];
     CHECK(!socketpair(AF_UNIX,SOCK_STREAM,0,sockets));
@@ -60,13 +76,18 @@ static void start(Harness *h, bool arm, int n, bool mirror) {
     h->fake.mirror=mirror;
     h->service=(KzService){h->worker,c.bus,clock_millis,&h->stop};
     atomic_store(&now,10000);
+    atomic_store(&delayedCount,0); atomic_store(&lateTargets,0); atomic_store(&cancelSocket,-1);
     atomic_store(&sensor,48);
     atomic_store(&stuckFan,-1);
     atomic_store(&reported[0],-1); atomic_store(&reported[1],-1);
     atomic_store(&nearMax,false); atomic_store(&blockRelease,false);
     h->service.hardware.read=read_temperature;
-    h->service.hardware.write=write_control;
+    h->service.hardware.write=writable?write_control:NULL;
     CHECK(!pthread_create(&h->thread,NULL,serve,h));
+}
+
+static void start(Harness *h,bool arm,int n,bool mirror) {
+    start_bus(h,arm,n,mirror,true);
 }
 
 static void finished(Harness *h,KzError why) {
@@ -552,6 +573,20 @@ static void rising_while_settling(Harness *h,bool arm,int n) {
     action(h,KZ_PING); end(h,KZ_STALLED);
 }
 
+static void late_write(Harness *h,bool arm,int n,int cancel) {
+    start(h,arm,n,true);
+    if (cancel) atomic_store(&cancelSocket,h->client);
+    atomic_store(&pendingPings,cancel==3?-1:cancel==2?3:0);
+    // First FNum is the scan. The next occurs between claiming the mode
+    // and sending the target, as the last step of the range check.
+    atomic_store(&delayedCount,2);
+    KzRequest request=make_request(n);
+    CHECK(kz_send(h->client,&request,sizeof(request)));
+    expect(h,KZ_STARTING);
+    end(h,cancel==1 || cancel==2 ? KZ_OK : KZ_DISCONNECTED);
+    CHECK(atomic_load(&delayedCount)==-1 && atomic_load(&lateTargets)==0);
+}
+
 static void announce(void) {
     const KzError reasons[]={KZ_OK,KZ_IN_USE,KZ_READ_ONLY,KZ_OFFLINE};
     for (size_t i=0;i<sizeof(reasons)/sizeof(*reasons);i++) {
@@ -574,6 +609,17 @@ int main(void) {
     announce();
     test_curve();
     Harness h;
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) {
+        start_bus(&h,arm,n,true,false);
+        KzRequest readOnly=make_request(n);
+        CHECK(kz_send(h.client,&readOnly,sizeof(readOnly)));
+        expect(&h,KZ_STARTING);end(&h,KZ_READ_ONLY);
+        CHECK(!h.fake.writes);
+    }
+    puts("PASS read-only bus: 4 sessions, no writable callback and zero hardware writes");
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) for (int stop=0;stop<4;stop++)
+        late_write(&h,arm,n,stop);
+    puts("PASS delayed preflight: 16 sessions, cancellation, queued heartbeats, partial messages and timeout before target writes");
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) {
         start(&h,arm,n,true); apply(&h,n);
         atomic_fetch_add(&now,500);

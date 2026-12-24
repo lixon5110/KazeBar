@@ -75,8 +75,9 @@ static bool alive(Link *l) {
     return !l->stopping;
 }
 
-static int receive(Link *l) {
+static int receive(Link *l,bool *consumed) {
     int n = kz_receive(l->svc.fd,&l->command,sizeof(l->command),&l->received);
+    if (consumed) *consumed=n==1;
     if (n<0) halt(l,KZ_DISCONNECTED);
     if (n!=1) return 0;
     if (l->command.protocol != KZ_PROTOCOL) return halt(l,KZ_INVALID);
@@ -119,10 +120,6 @@ static KzIO read_bus(void *ctx, uint32_t key, KzValue *value) {
     return b->read(b->ctx,key,value);
 }
 
-static bool write_bus(void *ctx,uint32_t key,const KzValue *value) {
-    KzBus *b=&((Link*)ctx)->svc.hardware;
-    return b->write(b->ctx,key,value);
-}
 
 static int temperature(void *ctx) {
     KzBus *b=&((Link*)ctx)->svc.hardware;
@@ -134,16 +131,34 @@ static bool pause_control(void *ctx,unsigned ms,bool restoring) {
     KzBus *b=&l->svc.hardware;
     if (!b->delay(b->ctx,ms,restoring)) return false;
     if (restoring) return true;
-    if (!alive(l)) return false;
-    // Honour stop and heartbeat even while waiting for firmware.
-    // A mode switch can cross an autonomous target update. Keep one such
-    // request without losing stream framing or treating it as a disconnect.
-    if (receive(l)) {
-        if (l->pending) return halt(l,KZ_INVALID);
-        l->queued=l->command;
-        l->pending=true;
+    // Stop can be behind several heartbeats when firmware returns late.
+    // Drain buffered packets before writing and keep one pending mode switch.
+    // Never let a partial frame or an endless sender stall recovery.
+    for (int i=0;i<32;i++) {
+        if (!alive(l)) return false;
+        bool consumed;
+        if (receive(l,&consumed)) {
+            if (l->pending) return halt(l,KZ_INVALID);
+            l->queued=l->command;
+            l->pending=true;
+        }
+        if (l->stopping) return false;
+        if (consumed) continue;
+        if (!l->received) return alive(l);
+        struct pollfd frame={.fd=l->svc.fd,.events=POLLIN};
+        int ready=poll(&frame,1,50);
+        if (ready==0 || (ready<0 && errno!=EINTR)) return halt(l,KZ_DISCONNECTED);
     }
-    return !l->stopping;
+    return halt(l,KZ_INVALID);
+}
+
+static bool write_bus(void *ctx,uint32_t key,const KzValue *value) {
+    Link *l=ctx;
+    KzBus *b=&l->svc.hardware;
+    // Even a read can block across a stop or the hard deadline. Check at
+    // the very last boundary. A revoked session must still undo its writes.
+    if (!l->control->restoring && !pause_control(l,0,false)) return false;
+    return b->write(b->ctx,key,value);
 }
 
 static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, uint64_t *settle) {
@@ -262,6 +277,7 @@ static KzError apply_manual(Link *l,KzControl *c,uint64_t *settle,uint64_t *last
 KzError kz_serve(KzService service) {
     Link link = {.svc=service,.lastHeartbeat=service.clockMillis()};
     KzControl c = {.bus={&link,read_bus,write_bus,temperature,pause_control,service.hardware.appleSilicon}};
+    if (!service.hardware.write) c.bus.write=NULL;
     link.control=&c;
     uint64_t nextCheck=0, settle=0, lastApply=0;
     KzPolicy policy={0};
@@ -271,7 +287,7 @@ KzError kz_serve(KzService service) {
         if (ready<0 && errno==EINTR) continue;
         if (ready<0) { halt(&link,KZ_DISCONNECTED); break; }
         if (!alive(&link)) break;
-        bool commandReady=link.pending || (ready && receive(&link));
+        bool commandReady=link.pending || (ready && receive(&link,NULL));
         if (link.stopping) break;
         KzRequest req=link.pending ? link.queued : link.command;
         link.pending=false;

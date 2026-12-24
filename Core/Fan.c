@@ -252,6 +252,7 @@ bool kz_restore(KzControl *c) {
     // A cancelled or failed write can still be in the firmware queue.
     // Explicitly request automatic even when a first read still says auto.
     // 3 is a system-reported state, not a mode the app should force.
+    c->restoring=true;
     for (int i=0;i<c->initial.count;++i) {
         const KzFan *f=&c->initial.fans[i];
         if ((c->touched & (1u<<i)) && f->modeKey)
@@ -259,6 +260,7 @@ bool kz_restore(KzControl *c) {
     }
     if (c->maskBits) set_mask(b,c->maskBits,false);
     if (c->touchedTest) write_mode(b,KZ_TEST,c->initial.testValue,0);
+    c->restoring=false;
     // Require stable readback after the normal SMC propagation delay.
     bool previous=false;
     for (unsigned poll=1;poll<=9;++poll) {
