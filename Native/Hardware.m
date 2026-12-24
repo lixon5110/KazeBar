@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "Hardware.h"
 #include <mach/mach.h>
+#include <errno.h>
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
@@ -65,8 +66,13 @@ static int thermal(void *ctx) {
     }
 }
 static bool wait_for_controller(void *ctx,unsigned ms,bool restoring) {
-    (void)ctx;(void)restoring;
-    if (ms) usleep(ms*1000);
+    (void)ctx;
+    if (!ms) return true;
+    struct timespec left={.tv_sec=ms/1000,.tv_nsec=(long)(ms%1000)*1000000};
+    // A signal must not shorten the interval used to confirm auto mode.
+    while (nanosleep(&left,&left)<0) {
+        if (errno!=EINTR || !restoring) return false;
+    }
     return true;
 }
 KzBus kz_bus(KzHardware *device) {

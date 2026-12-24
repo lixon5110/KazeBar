@@ -53,6 +53,8 @@ typedef struct {
 
 typedef struct {
     int count, hottest, thermal;
+    uint64_t sensors;
+    uint16_t mask;
     KzFan fans[KZ_MAX_FANS];
     bool useMask, hasTestKey;
     KzValue testValue;
@@ -69,6 +71,7 @@ typedef struct {
     KzIntent intent;
     KzBand bands[KZ_MAX_FANS];
     KzSnapshot initial;
+    uint64_t watchedSensors;
     uint16_t touched, maskBits;
     bool touchedTest, active;
     int goals[KZ_MAX_FANS];
@@ -82,7 +85,8 @@ KzError kz_scan(const KzBus *bus, KzSnapshot *snapshot);
 KzError kz_validate(const KzSnapshot *snapshot, const int *rpm, int count);
 KzError kz_set(KzControl *control, const int *rpm, int count);
 KzError kz_start_probe(KzControl *control);
-KzError kz_check(const KzControl *control, bool checkActual);
+KzError kz_check_sample(KzControl *control, bool checkActual, KzSnapshot *sample);
+KzError kz_check(KzControl *control, bool checkActual);
 bool kz_restore(KzControl *control);
 bool kz_claimed(const KzControl *control);
 const char *kz_error_key(KzError error);

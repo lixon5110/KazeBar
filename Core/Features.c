@@ -34,7 +34,7 @@ static KzAlert detect(const KzSnapshot *s,bool managed) {
     KzAlert out={0};
     for (int i=0;i<s->count;i++) {
         const KzFan *f=&s->fans[i];
-        if (f->rpm<0 || f->minimum<1 || f->maximum<=f->minimum ||
+        if (f->rpm<0 || f->rpm>KZ_MAX_RPM || f->minimum<1 || f->maximum<=f->minimum ||
             f->target<f->minimum || f->target>f->maximum || f->maximum>KZ_MAX_RPM) continue;
         // Stopping at idle and dissimilar left/right hardware are normal.
         // In automatic mode require a warm sensor AND substantial demand.

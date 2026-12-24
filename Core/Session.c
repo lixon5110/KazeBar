@@ -29,6 +29,11 @@ bool kz_send(int fd, const void *packet, size_t size) {
     return send(fd,packet,size,flags) == (ssize_t)size;
 }
 
+bool kz_announce(int fd, KzError reason) {
+    KzReply first={.protocol=KZ_PROTOCOL,.state=reason==KZ_OK?KZ_READY:KZ_ENDED,.reason=reason};
+    return kz_send(fd,&first,sizeof(first));
+}
+
 typedef struct {
     KzService svc;
     uint64_t lastHeartbeat, expires, boostEnd;
@@ -89,11 +94,12 @@ static int receive(Link *l) {
             return 1;
         case KZ_TURBO:
             if (l->probing || l->base.action==KZ_TURBO || l->boostEnd ||
-                !kz_turbo_duration_ok(l->command.seconds)) return halt(l,KZ_INVALID);
+                !kz_signals_valid(l->command.signals) || !kz_turbo_duration_ok(l->command.seconds)) return halt(l,KZ_INVALID);
             return 1;
         case KZ_RESUME:
             // Allow a button press that crosses the automatic end of a boost.
-            if (l->probing || !l->expires || l->base.action==KZ_TURBO || l->command.seconds)
+            if (l->probing || !l->expires || l->base.action==KZ_TURBO || l->command.seconds ||
+                !kz_signals_valid(l->command.signals))
                 return halt(l,KZ_INVALID);
             return 1;
         case KZ_PROBE:
@@ -143,27 +149,30 @@ static bool pause_control(void *ctx,unsigned ms,bool restoring) {
 static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, uint64_t *settle) {
     KzSnapshot sample;
     uint64_t now=link->svc.clockMillis();
-    KzError status=kz_scan(&control->bus,&sample);
-    if (status && !(control->active && status==KZ_IN_USE)) return status;
-    if (sample.hottest<=0) return KZ_SENSOR;
-    if (sample.hottest>=KZ_LIMIT_C || sample.thermal>=2) return KZ_HOT;
-    KzError previous=control->active ? kz_check(control,true) : KZ_OK;
+    KzError previous=control->active ? kz_check_sample(control,true,&sample) :
+                                      kz_scan(&control->bus,&sample);
     if (previous && (previous!=KZ_STALLED || now>=*settle)) return previous;
-    link->decision=link->boostEnd ? (KzDecision){.profile=KZ_MAXIMUM,.percent=100} :
-        kz_policy_step(policy,&link->plan,link->signals,sample.hottest,now);
+    // A temporary override changes only the output. Keep tracking the
+    // underlying load, app exits and cooldown on the original timeline.
+    KzDecision base=link->armed ?
+        kz_policy_step(policy,&link->plan,link->signals,sample.hottest,now) : (KzDecision){0};
+    link->decision=link->boostEnd ? (KzDecision){.profile=KZ_MAXIMUM,.percent=100} : base;
     int percent=(int)link->decision.percent;
     if (!percent) {
         if (!control->active) return KZ_OK;
         if (!reply(link,KZ_STARTING,KZ_OK,0)) return KZ_DISCONNECTED;
         return kz_restore(control) ? KZ_OK : KZ_RESTORE;
     }
-    // Let moving fans settle before another change, except for a request for
-    // maximum cooling. A request for maximum never resets the stall deadline.
-    if (previous==KZ_STALLED && percent<100) return KZ_OK;
     const KzSnapshot *system=control->active ? &control->initial : &sample;
     int rpm[KZ_MAX_FANS]={0};
     kz_policy_goals(system,percent,rpm);
-    for (int i=0;i<system->count;i++) rpm[i]=kz_avoid(&system->fans[i],rpm[i],control->bands[i]);
+    for (int i=0;i<system->count;i++) {
+        rpm[i]=kz_avoid(&system->fans[i],rpm[i],control->bands[i]);
+        // A rising heat load cannot wait for the old speed to settle.
+        // While behind, permit increases only, keeping the original deadline.
+        if (previous==KZ_STALLED && rpm[i]<control->goals[i]) rpm[i]=control->goals[i];
+    }
+    if (!control->active) control->watchedSensors=sample.sensors;
     if (control->active && memcmp(rpm,control->goals,(size_t)system->count*sizeof(*rpm))==0) return KZ_OK;
     if (!reply(link,KZ_STARTING,KZ_OK,0)) return KZ_DISCONNECTED;
     KzError result=kz_set(control,rpm,system->count);
@@ -188,13 +197,9 @@ static KzError begin_probe(Link *l, KzControl *c) {
 }
 
 static KzError sample_probe(Link *l, KzControl *c) {
-    KzError status=kz_check(c,false);
-    if (status) return status;
     KzSnapshot sample;
-    status=kz_scan(&c->bus,&sample);
-    if (status!=KZ_IN_USE) return status ? status : KZ_VERIFY;
-    if (sample.hottest<=0 || sample.count!=c->initial.count) return KZ_SENSOR;
-    if (sample.hottest>=KZ_PROBE_LIMIT_C || sample.thermal!=0) return KZ_HOT;
+    KzError status=kz_check_sample(c,false,&sample);
+    if (status) return status;
     KzProbe *p=&l->probe;
     uint32_t good=0;
     for (int i=0;i<sample.count;i++) {
@@ -217,8 +222,10 @@ static KzError sample_probe(Link *l, KzControl *c) {
 static void select_mode(Link *l,KzRequest req,KzPolicy *policy,uint64_t now) {
     l->serial=req.serial;
     if (req.action==KZ_RESUME) {
+        if (l->armed) l->signals=req.signals;
         l->boostEnd=0;
     } else if (req.action==KZ_TURBO && l->expires) {
+        if (l->armed) l->signals=req.signals;
         uint64_t end=now+(uint64_t)req.seconds*1000;
         l->boostEnd=end<l->expires?end:l->expires;
     } else {
@@ -280,7 +287,7 @@ KzError kz_serve(KzService service) {
             nextCheck=service.clockMillis()+1000;
             if (!reply(&link,KZ_ACTIVE,KZ_OK,KZ_PROBE_SECONDS)) { halt(&link,KZ_DISCONNECTED); break; }
         } else if (commandReady || resume) {
-            if (!commandReady) req=(KzRequest){.serial=link.serial,.action=KZ_RESUME};
+            if (!commandReady) req=(KzRequest){.serial=link.serial,.action=KZ_RESUME,.signals=link.signals};
             select_mode(&link,req,&policy,now);
             c.intent=(link.armed || link.boostEnd) ? KZ_SMART_CONTROL : KZ_MANUAL_CONTROL;
             if (!reply(&link,KZ_STARTING,KZ_OK,0)) { halt(&link,KZ_DISCONNECTED); break; }

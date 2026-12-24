@@ -119,6 +119,7 @@
     _historyDirty=YES;
 }
 - (void)smokeFixtures:(int)n {
+    _sampleAt=_metricsAt=kz_millis();
     _snapshot=(KzSnapshot){.count=n,.hottest=46,.thermal=0,.status=n?KZ_OK:KZ_FANLESS};
     for (int i=0;i<n;i++) {
         int actual=_phase==Active?3086+i*209:2340+i*340;
@@ -277,6 +278,33 @@
     });
 }
 
+- (void)smokeHandshake {
+    const KzError reasons[]={KZ_IN_USE,KZ_READ_ONLY,KZ_OFFLINE,KZ_UNAUTHORIZED};
+    for (size_t i=0;i<sizeof(reasons)/sizeof(*reasons);i++) {
+        int pair[2];
+        if (socketpair(AF_UNIX,SOCK_STREAM,0,pair)) exit(61);
+        _peer=pair[0];
+        uint32_t serial=_serial;
+        _phase=Authorizing;_phaseTime=kz_millis();
+        _lastPing=0;
+        [self tick:nil];
+        if (_phase!=Authorizing || _peer<0 || _serial!=serial) exit(62);
+        if (reasons[i]==KZ_UNAUTHORIZED) {
+            if (shutdown(pair[1],SHUT_WR)) exit(63);
+        } else if (!kz_announce(pair[1],reasons[i])) exit(64);
+        [self tick:nil];
+        char byte;
+        if (_phase!=Idle || _peer!=-1 || _serial!=serial || _issue!=reasons[i] ||
+            recv(pair[1],&byte,1,MSG_DONTWAIT)!=0) exit(65);
+        close(pair[1]);
+        [self report:KZ_OK];
+    }
+    _sampleAt=0;
+    if ([self canStartControl]) exit(66);
+    [self smokeFixtures:KAZE_TEST_FANS];
+    puts("PASS native guard startup: no targets or heartbeat before readiness, correct rejection reasons");
+}
+
 - (void)smokeSession:(int)stage {
     static int count=0;
     static int initialPeer=-1;
@@ -288,6 +316,7 @@
     }
     switch(stage) {
         case 0:
+            [self smokeHandshake];
             [_web evaluateJavaScript:@"['backBtn','backBtn','apply'].forEach(id=>document.getElementById(id).click())" completionHandler:nil];
             stage++;
             break;
@@ -357,7 +386,9 @@
         case 5:
             if (_phase==Idle && _peer<0 && !_activity && _issue==KZ_SLEEP) {
                 [self didWake:nil];
-                puts("PASS native round trip: simulated sleep and fresh monitoring after wake");
+                if (_snapshot.status!=KZ_PREPARING || _sampleAt || _metricsAt || [self canStartControl]) exit(67);
+                [self smokeFixtures:KAZE_TEST_FANS];
+                puts("PASS native round trip: simulated sleep, invalidated samples and fresh monitoring after wake");
                 [_web evaluateJavaScript:@"document.getElementById('rulesBtn').click();document.getElementById('arm').click()" completionHandler:nil];
                 stage++;
             }
@@ -375,7 +406,14 @@
                 KzSignals qualified=[self currentSignals];
                 if (qualified.app!=KZ_NONE || _matchedApp) exit(45);
                 _loadGate=(KzLoadGate){.ready=true,.high=true,.last=kz_millis()};
+                _metrics=(KzMetrics){.cpu=92,.gpu=87,.power=KzOnAC};
+                _metricsAt=0;
                 qualified=[self currentSignals];
+                if (qualified.app || qualified.cpu || qualified.gpu || qualified.power) exit(68);
+                _metricsAt=kz_millis();
+                qualified=[self currentSignals];
+                if (qualified.cpu!=92 || qualified.gpu!=87) exit(69);
+                _metrics=(KzMetrics){.cpu=-1,.gpu=-1};
                 if (qualified.app!=KZ_MAXIMUM || !_matchedApp) exit(46);
                 _loadGate.last-=5000;
                 qualified=[self currentSignals];

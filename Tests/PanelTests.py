@@ -14,7 +14,7 @@ def fixture(n=2, **params):
     fans=[dict(rpm=2310 + 140*i,min=1200+50*i,max=6100+350*i,target=3100+200*i) for i in range(n)]
     base=dict(fans=fans,phase='auto',eligible='ok' if n else 'fanless',issue='ok',
               temp=48,thermal=0,remaining=828,visible=True,showRPM=False,
-              duration=900,linked=True,arch='arm64',version='0.4.0',
+              duration=900,linked=True,arch='arm64',version='0.4.1',
               rules=[],curve=True,smart=False,matched='')
     return dict(base, **params)
 

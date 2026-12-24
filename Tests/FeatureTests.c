@@ -99,6 +99,17 @@ static void monitoring(void) {
     CHECK(!kz_nudge(&s,goals,0,0,true));
     goals[1]=0;
     CHECK(!kz_nudge(&s,goals,0,-1,true));
+    goals[1]=3100;
+    s.fans[1].maximum=INT32_MAX;
+    CHECK(!kz_nudge(&s,goals,0,-1,true) && goals[0]==6200 && goals[1]==3100);
+    s.fans[1].maximum=7400;
+    s.fans[0].minimum=INT32_MIN;
+    CHECK(!kz_nudge(&s,goals,0,-1,true));
+    s.fans[0].minimum=6200;
+    CHECK(kz_validate(&s,goals,2)==KZ_INVALID);
+    s.count=1;
+    s.fans[0]=(KzFan){.minimum=1200,.maximum=6000,.target=3000,.rpm=INT32_MAX};
+    for (int i=0;i<20;i++) CHECK(!kz_monitor(&m,&s,true,i*1000).symptom);
 }
 
 int main(void) {

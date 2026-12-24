@@ -34,6 +34,7 @@ int main(int argc,const char **argv) {
     device.bus.delay=delay;
     hw.mirror=true;
     if (KAZE_TEST_FANS==2) put(&hw,kz_fan_key(1,'M','x'),real(6450));
+    CHECK(kz_announce(fd,KZ_OK));
     KzError reason=kz_serve((KzService){fd,device.bus,ticks,&stop});
     if (device.bus.appleSilicon) CHECK(!look(&hw,KZ_TEST)->bytes[0]);
     else CHECK(!look(&hw,KZ_MASK)->bytes[1]);

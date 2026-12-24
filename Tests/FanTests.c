@@ -176,7 +176,93 @@ static void adaptive_limits(void) {
     puts("PASS fresh thermal checks: re-read before writes, heat during waits, probe headroom and smart floor");
 }
 
+static const uint32_t secondTemp=KZ_KEY('T','G','0','D');
+
+static bool limit_after_claim(void *ctx,uint32_t key,const KzValue *value) {
+    bool ok=write_fake(ctx,key,value);
+    if ((key&255)=='d' && value->bytes[0])
+        put(ctx,kz_fan_key(0,'M','x'),real(2700));
+    return ok;
+}
+
+static bool lost_after_claim(void *ctx,uint32_t key,const KzValue *value) {
+    bool ok=write_fake(ctx,key,value);
+    if ((key&255)=='d' && value->bytes[0]) ((Fake*)ctx)->missing=secondTemp;
+    return ok;
+}
+
+static bool interrupted_restore(void *ctx,unsigned ms,bool restoring) {
+    return !restoring && pause_fake(ctx,ms,false);
+}
+
+static void safety_changes(void) {
+    Fake m; KzControl c;
+    for (int arm=0;arm<2;arm++) for (int count=1;count<=2;count++) {
+        c=fake_open(&m,arm,count);
+        m.mirror=true;
+        put(&m,secondTemp,real(81));
+        CHECK(kz_set(&c,pair,count)==KZ_OK);
+        // A cool CPU must not hide the sudden loss of a hot GPU.
+        m.missing=secondTemp;
+        CHECK(kz_check(&c,true)==KZ_SENSOR);
+        m.missing=0;
+        put(&m,secondTemp,real(NAN));
+        CHECK(kz_check(&c,true)==KZ_SENSOR);
+        CHECK(kz_restore(&c));
+        // The next takeover can establish a different set of valid sensors.
+        CHECK(kz_set(&c,pair,count)==KZ_OK);
+        put(&m,secondTemp,real(78));
+        CHECK(kz_check(&c,true)==KZ_OK);
+        m.ioError=secondTemp;
+        CHECK(kz_set(&c,pair,count)==KZ_SENSOR && !kz_claimed(&c));
+        c=fake_open(&m,arm,count);
+        put(&m,secondTemp,real(57));
+        c.bus.write=lost_after_claim;
+        CHECK(kz_start_probe(&c)==KZ_SENSOR && !kz_claimed(&c));
+        CHECK(kz_decode_rpm(look(&m,kz_fan_key(0,'T','g')))==(arm?0:1400));
+
+        c=fake_open(&m,arm,count);
+        c.bus.write=limit_after_claim;
+        CHECK(kz_set(&c,pair,count)==KZ_VERIFY && !kz_claimed(&c));
+        CHECK(kz_decode_rpm(look(&m,kz_fan_key(0,'T','g')))==(arm?0:1400));
+        c=fake_open(&m,arm,count);m.mirror=true;
+        CHECK(kz_set(&c,pair,count)==KZ_OK);
+        uint32_t maximum=kz_fan_key(count-1,'M','x');
+        m.missing=maximum;
+        CHECK(kz_check(&c,true)==KZ_SENSOR);
+        m.missing=0;
+        put(&m,maximum,arm?real(2400):fixed(2400));
+        CHECK(kz_set(&c,pair,count)==KZ_VERIFY && !kz_claimed(&c));
+        c=fake_open(&m,arm,count);
+        CHECK(kz_set(&c,pair,count)==KZ_OK);
+        m.missing=KZ_FNUM;
+        CHECK(!kz_restore(&c) && kz_claimed(&c));
+        m.missing=0;
+        put(&m,KZ_FNUM,byte(count+1));
+        CHECK(!kz_restore(&c) && kz_claimed(&c));
+        put(&m,KZ_FNUM,byte(count));
+        c.bus.delay=interrupted_restore;
+        CHECK(!kz_restore(&c) && kz_claimed(&c));
+        c.bus.delay=pause_fake;
+        CHECK(kz_restore(&c) && !kz_claimed(&c));
+    }
+    c=fake_open(&m,true,2);
+    m.ioError=KZ_TEST;
+    CHECK(kz_set(&c,pair,2)==KZ_READ_ONLY && !m.writes);
+    m.ioError=0;
+    put(&m,KZ_TEST,word(0));
+    CHECK(kz_set(&c,pair,2)==KZ_READ_ONLY && !m.writes);
+    c=fake_open(&m,true,2);
+    CHECK(kz_set(&c,pair,2)==KZ_OK);
+    put(&m,KZ_TEST,byte(1)); // Another process owns this global flag.
+    CHECK(kz_check(&c,false)==KZ_VERIFY);
+    CHECK(!kz_restore(&c) && look(&m,KZ_TEST)->bytes[0]==1);
+    put(&m,KZ_TEST,byte(0)); CHECK(kz_restore(&c));
+    puts("PASS changing hardware: partial sensor loss, updated limits, ownership and verified recovery");
+}
+
 int main(void) {
+    safety_changes();
     adaptive_limits();
     encoding(); noWrite(); intel(); silicon(); failures();
     puts("PASS core: 16,384 RPM encodings, 16,384 masks, Intel + Apple Silicon, bounds and rollback");

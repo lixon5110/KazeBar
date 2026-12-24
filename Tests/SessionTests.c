@@ -387,6 +387,41 @@ static KzReply change(Harness *h,KzRequest req,KzState expected) {
     return r;
 }
 
+static void live_signals(Harness *h,bool arm,int n) {
+    KzRequest smart={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.serial=1,
+        .signals.app=KZ_MAXIMUM,.plan={.cooldown=30,.profile=KZ_BALANCED,.curve=kz_default_curve()}};
+    KzRequest boost={.protocol=KZ_PROTOCOL,.action=KZ_TURBO,.seconds=60,.serial=2,.signals.app=KZ_MAXIMUM};
+    KzRequest resume={.protocol=KZ_PROTOCOL,.action=KZ_RESUME,.serial=3,.signals.app=KZ_SYSTEM};
+    start(h,arm,n,true);
+    CHECK(change(h,smart,KZ_ACTIVE).decision.trigger==KZ_APPLICATION);
+    CHECK(change(h,boost,KZ_ACTIVE).boostLeft==60);
+    // The app exits early in a long boost. Its tail must expire during
+    // the override, not start again when the user returns to smart mode.
+    for (int i=1;i<15;i++) {
+        atomic_fetch_add(&now,4000);
+        action(h,KZ_PING);
+        KzReply reply=expect(h,KZ_ACTIVE);
+        CHECK(reply.boostLeft==60u-(uint32_t)i*4 && reply.decision.percent==100);
+    }
+    atomic_fetch_add(&now,4000);
+    action(h,KZ_PING);
+    expect(h,KZ_STARTING); expect(h,KZ_STARTING);
+    KzReply result=expect(h,KZ_ARMED);
+    CHECK(!result.decision.percent && !result.decision.delayLeft && result.secondsLeft==240);
+    action(h,KZ_STOP); end(h,KZ_OK);
+
+    start(h,arm,n,true);
+    change(h,smart,KZ_ACTIVE);
+    change(h,boost,KZ_ACTIVE);
+    // The application changed between heartbeats. The button carries the
+    // new signal, so a stale "maximum" must not survive the resume.
+    result=change(h,resume,KZ_ARMED);
+    CHECK(result.decision.profile==KZ_SYSTEM && !result.decision.percent);
+    resume.signals.cpu=101;
+    CHECK(kz_send(h->client,&resume,sizeof(resume)));
+    end(h,KZ_INVALID);
+}
+
 static void switches(Harness *h,bool arm,int n) {
     KzRequest smart={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=1800,.serial=11,
         .plan={.flags=KZ_CURVE,.profile=KZ_PERFORMANCE,.curve=kz_default_curve()}};
@@ -487,8 +522,56 @@ static void switches(Harness *h,bool arm,int n) {
     action(h,KZ_STOP);end(h,KZ_OK);
 }
 
+static void rising_while_settling(Harness *h,bool arm,int n) {
+    start(h,arm,n,false);
+    KzRequest req={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,
+        .plan={.flags=KZ_CURVE,.profile=KZ_BALANCED,.curve=kz_default_curve()}};
+    change(h,req,KZ_ARMED);
+    policy_ping(h,55,false);
+    expect(h,KZ_STARTING);
+    KzReply first=expect(h,KZ_ACTIVE);
+    CHECK(first.decision.percent==30);
+    policy_ping(h,71,false);
+    expect(h,KZ_STARTING);
+    KzReply higher=expect(h,KZ_ACTIVE);
+    CHECK(higher.decision.percent==79);
+    for (int i=0;i<n;i++) {
+        CHECK(higher.goals[i]==1200+((arm?6100:6000)+i-1200)*79/100);
+        CHECK(higher.goals[i]>first.goals[i]);
+    }
+    // Lower demand must wait and repeated higher requests cannot extend
+    // the original deadline for actual fan response.
+    for (int i=0;i<3;i++) {
+        atomic_fetch_add(&now,4000);
+        atomic_store(&sensor,57);
+        action(h,KZ_PING);
+        KzReply lower=expect(h,KZ_ACTIVE);
+        CHECK(lower.goals[0]==higher.goals[0]);
+    }
+    atomic_fetch_add(&now,1800);
+    action(h,KZ_PING); end(h,KZ_STALLED);
+}
+
+static void announce(void) {
+    const KzError reasons[]={KZ_OK,KZ_IN_USE,KZ_READ_ONLY,KZ_OFFLINE};
+    for (size_t i=0;i<sizeof(reasons)/sizeof(*reasons);i++) {
+        int pair[2];
+        CHECK(!socketpair(AF_UNIX,SOCK_STREAM,0,pair));
+        CHECK(kz_announce(pair[0],reasons[i]));
+        close(pair[0]);
+        KzReply reply;
+        size_t received=0;
+        CHECK(kz_receive(pair[1],&reply,sizeof(reply),&received)==1);
+        CHECK(reply.protocol==KZ_PROTOCOL && !reply.serial && reply.reason==reasons[i]);
+        CHECK(reply.state==(uint32_t)(reasons[i]==KZ_OK?KZ_READY:KZ_ENDED));
+        close(pair[1]);
+    }
+    puts("PASS startup: ready, busy, read-only and offline announcements");
+}
+
 int main(void) {
     signal(SIGPIPE,SIG_IGN);
+    announce();
     test_curve();
     Harness h;
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) {
@@ -569,6 +652,10 @@ int main(void) {
         end(&h,KZ_SENSOR);
         CHECK(!h.fake.writes);
     }
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) rising_while_settling(&h,arm,n);
+    puts("PASS rising demand during initial spin-up: 4 sessions with a fixed stall deadline");
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) live_signals(&h,arm,n);
+    puts("PASS live signals: 8 sessions with app changes, cooldown and invalid resume during turbo");
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) switches(&h,arm,n);
     puts("PASS transitions: 28 sessions, hard deadlines, live plans, nested turbo, resume and fault recovery");
     int cases=0;

@@ -4,13 +4,13 @@
 #include <signal.h>
 
 // Fixed-size local messages. No paths, arbitrary SMC keys or shell commands.
-#define KZ_PROTOCOL 0x4b5a0004u
+#define KZ_PROTOCOL 0x4b5a0005u
 #define KZ_DEADMAN_MS 6000
 #define KZ_SETTLE_MS 15000
 #define KZ_PROBE_SECONDS 15
 
 typedef enum { KZ_PING = 1, KZ_APPLY, KZ_STOP, KZ_ARM, KZ_TURBO, KZ_PROBE, KZ_RESUME } KzAction;
-typedef enum { KZ_STARTING = 1, KZ_ACTIVE, KZ_ENDING, KZ_ENDED, KZ_ARMED } KzState;
+typedef enum { KZ_STARTING = 1, KZ_ACTIVE, KZ_ENDING, KZ_ENDED, KZ_ARMED, KZ_READY } KzState;
 
 typedef struct {
     uint32_t protocol, action, count, seconds, serial;
@@ -38,6 +38,7 @@ typedef struct {
 
 bool kz_duration_ok(uint32_t seconds);
 bool kz_turbo_duration_ok(uint32_t seconds);
+bool kz_announce(int fd, KzError reason);
 KzError kz_serve(KzService service);
 int kz_receive(int fd, void *packet, size_t size, size_t *have);
 bool kz_send(int fd, const void *packet, size_t size);

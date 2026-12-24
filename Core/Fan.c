@@ -62,7 +62,7 @@ int kz_temperature(const KzValue *v) {
     return (isfinite(t) && t >= 1 && t < 127) ? (int)(t + 0.5f) : -1;
 }
 
-static int hottest(const KzBus *b) {
+static int hottest(const KzBus *b, uint64_t *sensors) {
     // Only known CPU/GPU temperature channels. Missing keys are common.
     static const char keys[][5] = {
         "TC0P","TC0D","TC0E","TC0F","TC0H","TCXC","TCGC","TCMz","TG0D","TG0P",
@@ -71,12 +71,15 @@ static int hottest(const KzBus *b) {
         "Tp0g","Tp0h","Tp1V","Tp1Y","Tp1b","Tp1e","Tp1h","Tp1k","Tp1n","Tp1q",
         "Te05","Te0L","Te0P","Te0S","Te09","Te0D","Tg05","Tg0D","Tg0L","Tg0T","Tg0P"
     };
+    _Static_assert(sizeof(keys)/sizeof(*keys)<=64, "temperature channel mask exhausted");
+    *sensors=0;
     int max = -1;
     for (size_t i=0; i<sizeof(keys)/sizeof(*keys); ++i) {
         const char *s = keys[i];
         KzValue v;
         if (b->read(b->ctx, KZ_KEY(s[0],s[1],s[2],s[3]), &v) != KZ_FOUND) continue;
         int t = kz_temperature(&v);
+        if (t>0) *sensors |= UINT64_C(1)<<i;
         if (t > max) max = t;
     }
     return max;
@@ -109,12 +112,23 @@ static KzError heat(int thermal, int cpu) {
     return KZ_OK;
 }
 
-static KzError control_heat(const KzControl *c,int thermal,int temp) {
+static KzError control_heat(KzControl *c,int thermal,int temp,uint64_t sensors) {
     KzError err=heat(thermal,temp);
     if (err) return err;
-    if (temp<=0) return KZ_SENSOR;
+    // Missing optional sensor keys are normal on a fresh machine. A valid
+    // channel disappearing during control must not look like a temperature drop.
+    if (temp<=0 || !sensors || (c->watchedSensors & sensors)!=c->watchedSensors)
+        return KZ_SENSOR;
     if (c->intent==KZ_PROBE_CONTROL && (thermal!=0 || temp>=KZ_PROBE_LIMIT_C)) return KZ_HOT;
+    c->watchedSensors=sensors;
     return KZ_OK;
+}
+
+static int minimum_speed(const KzBus *b, int i, int maximum) {
+    int minimum=speed(b,i,'M','n',NULL);
+    // Zero means the fan can stop under system control, not a manual target.
+    if (minimum==0 && maximum>0) return maximum>=3000 ? 1200 : (maximum+2)/3;
+    return minimum;
 }
 
 KzError kz_scan(const KzBus *b, KzSnapshot *s) {
@@ -126,33 +140,30 @@ KzError kz_scan(const KzBus *b, KzSnapshot *s) {
     if (n == 0) return s->status = KZ_FANLESS;
     if (n > KZ_MAX_FANS) return s->status = KZ_READ_ONLY;
     s->count = n;
-    s->hottest = hottest(b);
+    s->hottest = hottest(b,&s->sensors);
     bool invalid = false, busy = false;
     if (!b->appleSilicon) {
         KzValue mask;
         KzIO r = get_mask(b,&mask);
         if (r == KZ_FOUND) {
             s->useMask = true;
-            if (be16(&mask) & ((1 << n)-1)) busy = true;
+            s->mask=(uint16_t)be16(&mask);
+            if (s->mask & ((1 << n)-1)) busy = true;
         } else if (r == KZ_IO_ERROR) invalid = true;
     } else {
         KzIO r = b->read(b->ctx, KZ_TEST, &s->testValue);
         if (r == KZ_FOUND && flag(&s->testValue) >= 0) {
             s->hasTestKey = true;
             if (flag(&s->testValue) != 0) busy = true;
-        }
-        // Missing Ftst does not rule out a direct per-fan mode switch.
+        } else if (r!=KZ_ABSENT) invalid=true;
+        // Only a definitely absent Ftst permits direct mode without this check.
     }
     for (int i=0; i<n; ++i) {
         KzFan *f = &s->fans[i];
         f->rpm = speed(b,i,'A','c',NULL);
-        f->minimum = speed(b,i,'M','n',NULL);
         f->maximum = speed(b,i,'M','x',NULL);
+        f->minimum = minimum_speed(b,i,f->maximum);
         f->target = speed(b,i,'T','g',&f->targetValue);
-        if (f->minimum == 0 && f->maximum > 0) {
-            // A stopped fan in automatic mode is not a valid manual target.
-            f->minimum = f->maximum >= 3000 ? 1200 : (f->maximum + 2) / 3;
-        }
         KzValue test = f->targetValue;
         if (f->rpm < 0 || f->minimum <= 0 || f->maximum <= f->minimum ||
             f->target < 0 || !kz_encode_rpm(&test, f->maximum)) invalid = true;
@@ -180,8 +191,8 @@ KzError kz_validate(const KzSnapshot *s, const int *rpm, int n) {
     if (n != s->count || n < 1 || n > KZ_MAX_FANS || !rpm) return KZ_INVALID;
     for (int i=0; i<n; ++i) {
         const KzFan *f = &s->fans[i];
-        if (rpm[i] < f->minimum || rpm[i] > f->maximum || rpm[i] <= 0 ||
-            rpm[i] > KZ_MAX_RPM) return KZ_INVALID;
+        if (f->minimum<1 || f->maximum<=f->minimum || f->maximum>KZ_MAX_RPM ||
+            rpm[i]<f->minimum || rpm[i]>f->maximum) return KZ_INVALID;
     }
     return KZ_OK;
 }
@@ -214,7 +225,8 @@ bool kz_claimed(const KzControl *c) {
 
 static bool released(const KzControl *c) {
     const KzBus *b=&c->bus;
-    if (c->touchedTest && read_mode(b,KZ_TEST) != 0) return false;
+    if (fan_count(b)!=c->initial.count) return false;
+    if (c->initial.hasTestKey && read_mode(b,KZ_TEST) != 0) return false;
     if (c->maskBits) {
         KzValue v;
         if (get_mask(b,&v)!=KZ_FOUND || (be16(&v)&c->maskBits)) return false;
@@ -230,6 +242,7 @@ static bool released(const KzControl *c) {
 bool kz_restore(KzControl *c) {
     const KzBus *b=&c->bus;
     c->active=false;
+    c->watchedSensors=0;
     if (!kz_claimed(c)) return true;
     // A cancelled or failed write can still be in the firmware queue.
     // Explicitly request automatic even when a first read still says auto.
@@ -244,7 +257,7 @@ bool kz_restore(KzControl *c) {
     // Require stable readback after the normal SMC propagation delay.
     bool previous=false;
     for (unsigned poll=1;poll<=9;++poll) {
-        b->delay(b->ctx,200,true);
+        if (!b->delay(b->ctx,200,true)) return false;
         bool clear=released(c);
         if (poll>=9 && clear && previous) {
             c->touched=c->maskBits=0;
@@ -259,8 +272,9 @@ bool kz_restore(KzControl *c) {
 static KzError settle(KzControl *c, unsigned ms) {
     const KzBus *b=&c->bus;
     if (!b->delay(b->ctx,ms,false)) return KZ_CANCELLED;
-    int temp=hottest(b);
-    return control_heat(c,b->thermal(b->ctx),temp);
+    uint64_t sensors;
+    int temp=hottest(b,&sensors);
+    return control_heat(c,b->thermal(b->ctx),temp,sensors);
 }
 
 static KzError enter_mode(KzControl *c, int i) {
@@ -272,6 +286,8 @@ static KzError enter_mode(KzControl *c, int i) {
         if (get_mask(b,&current)!=KZ_FOUND) return KZ_SENSOR;
         if (be16(&current)&bit) return KZ_IN_USE;
     }
+    if (c->initial.hasTestKey && read_mode(b,KZ_TEST)!=(int)c->touchedTest)
+        return KZ_IN_USE;
     if (f->modeKey) {
         if (!automatic(read_mode(b,f->modeKey))) return KZ_IN_USE;
         c->touched |= bit;
@@ -326,6 +342,11 @@ static KzError target(KzControl *c, int fan, int goal) {
             KzError err=settle(c,100);
             if (err) return err;
         }
+        const KzFan *base=&c->initial.fans[fan];
+        int maximum=speed(b,fan,'M','x',NULL);
+        int minimum=minimum_speed(b,fan,maximum);
+        if (fan_count(b)!=c->initial.count || maximum<=minimum || minimum<1) return KZ_SENSOR;
+        if (maximum!=base->maximum || minimum!=base->minimum) return KZ_VERIFY;
         ack=b->write(b->ctx,kz_fan_key(fan,'T','g'),&v);
     }
     if (!ack) return KZ_WRITE;
@@ -340,36 +361,38 @@ static KzError target(KzControl *c, int fan, int goal) {
     return KZ_VERIFY;
 }
 
-KzError kz_check(const KzControl *c, bool checkActual) {
-    const KzBus *b = &c->bus;
-    if (!c->active || fan_count(b) != c->initial.count) return KZ_SENSOR;
-    int max = hottest(b);
-    KzError temp=control_heat(c,b->thermal(b->ctx),max);
+// Check and consume the SAME scan for mode ownership, limits, policy decisions
+// and probe readings. Never certify a later, unchecked second tachometer read.
+KzError kz_check_sample(KzControl *c,bool checkActual,KzSnapshot *s) {
+    if (!c->active) return KZ_SENSOR;
+    KzError status=kz_scan(&c->bus,s);
+    if (s->count!=c->initial.count || status==KZ_READ_ONLY) return KZ_SENSOR;
+    KzError temp=control_heat(c,s->thermal,s->hottest,s->sensors);
     if (temp) return temp;
-    if (c->touchedTest && read_mode(b,KZ_TEST) != 1) return KZ_VERIFY;
-    if (c->maskBits) {
-        KzValue mask;
-        if (get_mask(b,&mask) != KZ_FOUND || (be16(&mask) & c->maskBits) != c->maskBits)
-            return KZ_VERIFY;
-    }
-    // A settling fan is allowed to lag, but a bad reading or lost mode
-    // on another fan must end the session immediately.
+    if (status!=KZ_IN_USE || s->hasTestKey!=c->initial.hasTestKey ||
+        (s->hasTestKey && flag(&s->testValue)!=(int)c->touchedTest) ||
+        s->useMask!=c->initial.useMask || (s->mask & c->maskBits)!=c->maskBits)
+        return KZ_VERIFY;
     bool stalled=false;
-    for (int i=0; i<c->initial.count; ++i) {
-        const KzFan *f = &c->initial.fans[i];
-        if (f->modeKey && read_mode(b,f->modeKey) != 1) return KZ_VERIFY;
-        int goal = c->goals[i];
-        int actual = speed(b,i,'A','c',NULL);
-        int wanted = speed(b,i,'T','g',NULL);
-        if (actual < 0 || wanted < 0) return KZ_SENSOR;
-        if (wanted < goal-2 || wanted > goal+2) return KZ_VERIFY;
+    for (int i=0;i<s->count;i++) {
+        const KzFan *f=&s->fans[i],*base=&c->initial.fans[i];
+        int goal=c->goals[i];
+        if (f->modeKey!=base->modeKey || (f->modeKey && f->mode!=1) ||
+            f->minimum!=base->minimum || f->maximum!=base->maximum ||
+            f->targetValue.type!=base->targetValue.type ||
+            f->target<goal-2 || f->target>goal+2) return KZ_VERIFY;
         if (checkActual) {
-            int margin = goal / 7;
-            if (margin < 250) margin = 250;
-            if (actual == 0 || actual < goal-margin || actual > goal+margin) stalled=true;
+            int margin=goal/7;
+            if (margin<250) margin=250;
+            if (!f->rpm || f->rpm<goal-margin || f->rpm>goal+margin) stalled=true;
         }
     }
     return stalled ? KZ_STALLED : KZ_OK;
+}
+
+KzError kz_check(KzControl *c,bool checkActual) {
+    KzSnapshot sample;
+    return kz_check_sample(c,checkActual,&sample);
 }
 
 int kz_avoid(const KzFan *fan, int rpm, KzBand band) {
@@ -400,14 +423,14 @@ static KzError commit_goals(KzControl *c, const int *rpm, int n, KzError err) {
             if (!err) err=kz_check(c,false);
         }
     }
-    if (err && kz_claimed(c) && !kz_restore(c)) return KZ_RESTORE;
+    if (err && !kz_restore(c)) return KZ_RESTORE;
     return err;
 }
 
 KzError kz_set(KzControl *c,const int *rpm,int n) {
     if (!c->active && kz_claimed(c)) return KZ_RESTORE;
     KzError err=c->active ? kz_check(c,false) : kz_scan(&c->bus,&c->initial);
-    if (!err && !c->active) err=control_heat(c,c->initial.thermal,c->initial.hottest);
+    if (!err && !c->active) err=control_heat(c,c->initial.thermal,c->initial.hottest,c->initial.sensors);
     if (!err && c->intent==KZ_SMART_CONTROL && !kz_validate(&c->initial,rpm,n)) {
         // The firmware can raise demand between the policy sample and this
         // preflight. Preserve the most recent system floor before taking over.
@@ -427,10 +450,11 @@ KzError kz_set(KzControl *c,const int *rpm,int n) {
 KzError kz_start_probe(KzControl *c) {
     if (c->active || kz_claimed(c)) return KZ_IN_USE;
     c->intent=KZ_PROBE_CONTROL;
+    c->watchedSensors=0;
     KzSnapshot *s=&c->initial;
     KzError err=kz_scan(&c->bus,s);
     if (err) return err;
-    err=control_heat(c,s->thermal,s->hottest);
+    err=control_heat(c,s->thermal,s->hottest,s->sensors);
     if (err) return err;
     // Take the baseline and calculate the step from the same fresh scan.
     // Refuse the entire test before claiming any fan if one lacks headroom.
@@ -439,7 +463,7 @@ KzError kz_start_probe(KzControl *c) {
         const KzFan *f=&s->fans[i];
         int floor=f->rpm>f->target ? f->rpm : f->target;
         if (floor<f->minimum) floor=f->minimum;
-        if (f->maximum-floor<500) return KZ_HEADROOM;
+        if (f->maximum-floor<500) { c->watchedSensors=0;return KZ_HEADROOM; }
         goals[i]=floor+700>f->maximum ? f->maximum : floor+700;
     }
     return commit_goals(c,goals,s->count,KZ_OK);

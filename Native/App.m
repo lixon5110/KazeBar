@@ -15,6 +15,7 @@
 #import "Shortcuts.h"
 #import "Features.h"
 #include <sys/sysctl.h>
+#include <sys/socket.h>
 #import "PanelPayload.h"
 
 #include <math.h>
@@ -139,6 +140,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     KzRequest _wanted;
     size_t _received;
     int _peer;
+    uint64_t _scanEpoch, _sampleAt, _metricsAt;
     uint64_t _phaseTime, _lastPing, _lastReply, _nextScan, _hideTime, _clearIssue;
     uint32_t _remaining;
     NSArray<NSDictionary<NSString *,NSString *> *> *_rules;
@@ -440,11 +442,28 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { (void)sender;return NO; }
 
+- (void)invalidateReadings {
+    ++_scanEpoch;
+    _sampleAt=_metricsAt=0;
+    _snapshot=(KzSnapshot){.status=KZ_PREPARING,.hottest=-1};
+    _metrics=(KzMetrics){.cpu=-1,.gpu=-1};
+    _loadGate=(KzLoadGate){0};
+    _monitor=(KzMonitor){0};
+    _alert=nil;
+    [self refreshStatus];[self render];
+}
+
 - (void)scan:(BOOL)reopen {
+    if (_asleep || _terminating) return;
+    if (reopen) ++_scanEpoch;
 #ifdef KAZE_SMOKE
-    (void)reopen;return;
+    if (_snapshot.status!=KZ_PREPARING) _sampleAt=kz_millis();
+    return;
 #else
-    if (_asleep || _reading || _terminating) return;
+    // A reopen can arrive during a slow IOKit call or a sleep/wake pair.
+    // The old completion discards its sample and services the newest request.
+    if (_reading) return;
+    uint64_t epoch=_scanEpoch;
     _reading=YES;
     BOOL frequent=_panel.visible || _phase!=Idle ||
         (_item && ([_prefs boolForKey:PrefRPM] || [_prefs boolForKey:PrefTemp]));
@@ -452,7 +471,8 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     BOOL sampleLoad=_panel.visible || (_smart && _wanted.action==KZ_ARM);
     dispatch_async(_reader,^{
         @autoreleasepool {
-            if (reopen) kz_close(&self->_hardware);
+            if (reopen) { kz_close(&self->_hardware);self->_meter.ready=false; }
+            uint64_t sampledAt=kz_millis();
             KzSnapshot latest={.status=KZ_OFFLINE,.hottest=-1};
             if (kz_connect(&self->_hardware)) {
                 KzBus bus=kz_bus(&self->_hardware);
@@ -464,11 +484,17 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             dispatch_async(dispatch_get_main_queue(),^{
                 self->_reading=NO;
                 if (self->_asleep || self->_terminating) return;
+                if (epoch!=self->_scanEpoch || kz_millis()-sampledAt>8500) {
+                    [self scan:YES];
+                    return;
+                }
+                self->_sampleAt=sampledAt;
+                self->_metricsAt=sampleLoad?sampledAt:0;
                 self->_snapshot=latest;
                 self->_metrics=metrics;
                 int64_t millis=wallTime();
                 if ([self->_history record:&latest at:millis]) self->_historyDirty=YES;
-                kz_load_step(&self->_loadGate,metrics.cpu,metrics.gpu,kz_millis());
+                kz_load_step(&self->_loadGate,metrics.cpu,metrics.gpu,sampledAt);
                 [self updateAlert];
                 [self refreshStatus];[self render];
             });
@@ -628,7 +654,9 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 - (KzSignals)currentSignals {
     KzSignals signals={0};
     if (!_smart || _wanted.action!=KZ_ARM) return signals;
-    if ([_prefs boolForKey:PrefPower]) {
+    uint64_t now=kz_millis();
+    BOOL fresh=_metricsAt && now>=_metricsAt && now-_metricsAt<=3500;
+    if (fresh && [_prefs boolForKey:PrefPower]) {
         if (_metrics.power==KzOnBattery) signals.power=KZ_ECO;
         if (_metrics.power==KzOnAC) signals.power=KZ_PERFORMANCE;
     }
@@ -637,8 +665,8 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         signals.night=kz_night((int)(time.hour*60+time.minute),(int)[_prefs integerForKey:PrefStart],
                                (int)[_prefs integerForKey:PrefEnd]);
     }
-    if (_metrics.cpu>0) signals.cpu=(uint32_t)_metrics.cpu;
-    if (_metrics.gpu>0) signals.gpu=(uint32_t)_metrics.gpu;
+    if (fresh && _metrics.cpu>0) signals.cpu=(uint32_t)_metrics.cpu;
+    if (fresh && _metrics.gpu>0) signals.gpu=(uint32_t)_metrics.gpu;
     NSString *match=nil;
     if (_rules.count) {
         NSMutableSet *running=[NSMutableSet set];
@@ -646,8 +674,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             if (!app.terminated && app.bundleIdentifier) [running addObject:app.bundleIdentifier];
         }
         NSString *front=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
-        uint64_t now=kz_millis();
-        BOOL busy=_loadGate.high && now>=_loadGate.last && now-_loadGate.last<=3500;
+        BOOL busy=fresh && _loadGate.high && now>=_loadGate.last && now-_loadGate.last<=3500;
         NSDictionary *chosen=matchingRule(_rules,running,front,busy);
         signals.app=ruleProfile(chosen[@"mode"]);
         match=chosen[@"name"];
@@ -656,18 +683,23 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     return signals;
 }
 
+- (BOOL)hasFreshSample {
+    uint64_t now=kz_millis();
+    return _sampleAt && now>=_sampleAt && now-_sampleAt<=8500;
+}
+
 - (BOOL)canStartControl {
-    return !_asleep && !_terminating && !_picking && _phase==Idle &&
+    return [self hasFreshSample] && !_asleep && !_terminating && !_picking && _phase==Idle &&
         _snapshot.status==KZ_OK && !kz_translated() &&
         _issue!=KZ_RESTORE && _issue!=KZ_UNCONFIRMED;
 }
 
 - (BOOL)canChangeControl {
     if (_phase==Idle) return [self canStartControl];
-    return !_asleep && !_terminating && !_picking && !_testing && _peer>=0 &&
+    return [self hasFreshSample] && !_asleep && !_terminating && !_picking && !_testing && _peer>=0 &&
         (_phase==Active || _phase==Armed) &&
         (_snapshot.status==KZ_OK || (_phase==Active && _snapshot.status==KZ_IN_USE)) &&
-        _snapshot.thermal<2 && _snapshot.hottest>0 && _snapshot.hottest<KZ_LIMIT_C;
+        _snapshot.thermal>=0 && _snapshot.thermal<2 && _snapshot.hottest>0 && _snapshot.hottest<KZ_LIMIT_C;
 }
 
 - (void)startPreset:(KzProfile)mode seconds:(uint32_t)duration {
@@ -1099,11 +1131,11 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 - (void)tick:(NSTimer *)timer {
     (void)timer;
     uint64_t now=kz_millis();
-    if (_phase==Authorizing) {
+    if (_phase==Authorizing && _peer<0) {
         _peer=kz_accept_guard(&_listener);
         if (_peer>=0) {
             kz_unlisten(&_listener);
-            [self submit];
+            _phaseTime=now;
         } else if (!_launcher.running || now-_phaseTime>90000) {
             if (_launcher.running) [_launcher terminate];
             [self finish:KZ_UNAUTHORIZED];return;
@@ -1113,9 +1145,22 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         for (int i=0;i<32;i++) {
             int n=kz_receive(_peer,&_incoming,sizeof(_incoming),&_received);
             if (!n) break;
-            if (n<0 || _incoming.protocol!=KZ_PROTOCOL || _incoming.reason>=KZ_ERROR_COUNT) {
-                [self finish:KZ_UNCONFIRMED];return;
+            if (n<0 || _incoming.protocol!=KZ_PROTOCOL || _incoming.reason>=KZ_ERROR_COUNT ||
+                _incoming.state<KZ_STARTING || _incoming.state>KZ_READY) {
+                [self finish:_phase==Authorizing ? KZ_UNAUTHORIZED : KZ_UNCONFIRMED];return;
             }
+            // Permission to launch is separate from ownership of the fan controller.
+            // Never send targets (or heartbeats) before the guard accepts this session.
+            if (_phase==Authorizing) {
+                if (_incoming.state==KZ_ENDED && _incoming.reason!=KZ_OK) {
+                    [self finish:(KzError)_incoming.reason];return;
+                }
+                if (_incoming.state!=KZ_READY || _incoming.reason!=KZ_OK) { [self finish:KZ_INTEGRITY];return; }
+                [self submit];
+                if (_peer<0) return;
+                continue;
+            }
+            if (_incoming.state==KZ_READY) { [self finish:KZ_UNCONFIRMED];return; }
             _lastReply=now;
             // A queued progress reply may belong to the preceding mode.
             // Never let it acknowledge a switch or overwrite its targets.
@@ -1138,6 +1183,10 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
                 else [self render];
             }
         }
+        if (_phase==Authorizing) {
+            if (now>=_phaseTime && now-_phaseTime>8500) [self finish:KZ_UNAUTHORIZED];
+            return;
+        }
         if (_phase!=Ending && now>=_lastPing && now-_lastPing>=950) {
             KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals=[self currentSignals]};
             if (!kz_send(_peer,&ping,sizeof(ping))) { [self finish:KZ_UNCONFIRMED];return; }
@@ -1150,6 +1199,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         }
     }
     if (_issue!=KZ_OK && _clearIssue && now>=_clearIssue) [self report:KZ_OK];
+    if (_sampleAt && ![self hasFreshSample]) [self invalidateReadings];
     if (now>=_nextScan) [self scan:NO];
     // A hidden idle panel does not keep a web content process alive indefinitely.
     if (_hideTime && now>=_hideTime && now-_hideTime>=30000 && !_panel.visible) {
@@ -1162,8 +1212,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 - (void)willSleep:(NSNotification *)note {
     (void)note;
     _asleep=YES;
-    _loadGate=(KzLoadGate){0};
-    _monitor=(KzMonitor){0}; _alert=nil;
+    [self invalidateReadings];
     [self stop:KZ_SLEEP];
     dispatch_async(_reader,^{ kz_close(&self->_hardware); self->_meter.ready=false; });
 }
