@@ -178,7 +178,12 @@ KzError kz_scan(const KzBus *b, KzSnapshot *s) {
             f->mode = flag(&f->modeValue);
             if (f->mode == 1) busy = true;
             else if (!automatic(f->mode)) invalid = true;
-        } else if (r != KZ_ABSENT || !s->useMask) invalid = true;
+        } else if (r==KZ_ABSENT && s->useMask) {
+            f->mode=(int)((s->mask>>i)&1u);
+        } else {
+            f->mode=-1;
+            invalid=true;
+        }
     }
     if (invalid) return s->status = KZ_READ_ONLY;
     if (busy) return s->status = KZ_IN_USE;

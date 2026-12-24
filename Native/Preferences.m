@@ -10,6 +10,7 @@ BOOL validInteger(id obj,NSInteger lo,NSInteger hi) {
 
 BOOL validRuleText(id text, NSUInteger limit) {
     return [text isKindOfClass:NSString.class] && [text length]>0 && [text length]<=limit &&
+        [[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length]>0 &&
         [text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location==NSNotFound;
 }
 
@@ -114,8 +115,15 @@ void registerSettings(NSUserDefaults *prefs) {
         [prefs setBool:NO forKey:PrefNight];
     }
     if (!decodeBands([prefs objectForKey:PrefBands],NULL,NULL)) [prefs removeObjectForKey:PrefBands];
-    if (!kz_duration_ok((uint32_t)[prefs integerForKey:PrefDuration])) [prefs setInteger:900 forKey:PrefDuration];
-    if (!kz_turbo_duration_ok((uint32_t)[prefs integerForKey:PrefTurbo])) [prefs setInteger:180 forKey:PrefTurbo];
+    // Validate before narrowing. Corrupt values such as 2^32 + 300 would
+    // otherwise pass the helper's duration check and break JSON round trips.
+    if (!validInteger([prefs objectForKey:PrefDuration],300,1800) ||
+        !kz_duration_ok((uint32_t)[prefs integerForKey:PrefDuration])) [prefs setInteger:900 forKey:PrefDuration];
+    if (!validInteger([prefs objectForKey:PrefTurbo],60,300) ||
+        !kz_turbo_duration_ok((uint32_t)[prefs integerForKey:PrefTurbo])) [prefs setInteger:180 forKey:PrefTurbo];
+    for (NSString *key in @[PrefVisible,PrefRPM,PrefIcon,PrefTemp,PrefLink,PrefCurve,PrefPredict,
+                            PrefPower,PrefNight,PrefKeys,PrefWheel,PrefAlerts])
+        if (!validInteger([prefs objectForKey:key],0,1)) [prefs removeObjectForKey:key];
     if (!validCooldown([prefs objectForKey:PrefCooldown])) [prefs removeObjectForKey:PrefCooldown];
     if (!decodeCurve([prefs arrayForKey:PrefNodes],NULL)) [prefs removeObjectForKey:PrefNodes];
     if (![prefs boolForKey:PrefIcon] && ![prefs boolForKey:PrefRPM] && ![prefs boolForKey:PrefTemp])

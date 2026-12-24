@@ -1,17 +1,23 @@
 // Compiled into a separate executable. It has no SMC or authorization path.
 - (void)smokeSettings {
     NSUserDefaults *temp=[[NSUserDefaults alloc] initWithSuiteName:@"io.github.lixon5110.KazeBar.TestSettings"];
+    [temp removePersistentDomainForName:@"io.github.lixon5110.KazeBar.TestSettings"];
     [temp setObject:@[@{@"id":@"one",@"name":@"Legacy"},
+                      @{@"id":@"blank",@"name":@"  "},
                       @{@"id":@"two",@"name":@"Editor",@"mode":@"performance"},
                       @{@"id":@"one",@"name":@"Duplicate"},
                       @{@"id":@"bad",@"name":@"Bad",@"mode":@"invalid"}] forKey:PrefRules];
     [temp setObject:@[@45,@46] forKey:PrefNodes];
-    [temp setInteger:6000 forKey:PrefTurbo];
+    [temp setInteger:4294967596LL forKey:PrefDuration];
+    [temp setInteger:4294967356LL forKey:PrefTurbo];
+    [temp setObject:@"yes" forKey:PrefKeys];
+    [temp setObject:@[] forKey:PrefVisible];
     registerSettings(temp);
     NSArray *rules=storedRules(temp);
     if (rules.count!=2 || ![rules[0][@"mode"] isEqual:@"maximum"] ||
         ![rules[1][@"mode"] isEqual:@"performance"] ||
-        [temp integerForKey:PrefTurbo]!=180 ||
+        [temp integerForKey:PrefDuration]!=900 || [temp integerForKey:PrefTurbo]!=180 ||
+        ![temp boolForKey:PrefVisible] || [temp boolForKey:PrefKeys] ||
         !decodeCurve([temp arrayForKey:PrefNodes],NULL)) exit(18);
     KzPlan plan=coolingPlan(temp,KZ_PERFORMANCE);
     if (!kz_plan_valid(&plan) || plan.profile!=KZ_PERFORMANCE) exit(19);
@@ -34,6 +40,8 @@
     [temp setBool:YES forKey:PrefNight];
     NSData *encoded=exportSettings(temp);
     if (!encoded || [importSettings(encoded)[@"profiles"] count]!=4) exit(30);
+    if (!kz_test_profile_files(encoded)) exit(70);
+    puts("PASS profile files: valid local JSON, directory, remote URL, symlink, FIFO, empty and oversized file");
     NSDictionary *file=importSettings(encoded);
     [temp setBool:NO forKey:PrefNight];
     applySettings(temp,file[@"current"]);
@@ -168,6 +176,12 @@
         [_prefs setBool:YES forKey:PrefTemp];[_prefs setBool:YES forKey:PrefRPM];
         [self refreshStatus];
         if (_item.button.image || ![_item.button.title isEqual:@"46° 2680"]) exit(25);
+        [self report:KZ_UNCONFIRMED];
+        [self report:KZ_OK];
+        if (_issue!=KZ_UNCONFIRMED || _clearIssue || [self canStartControl] ||
+            ![_item.button.title containsString:@"!"] || ![_item.button.toolTip containsString:@"无法确认"]) exit(71);
+        _issue=KZ_OK; // End this isolated failure fixture.
+        puts("PASS sticky recovery warning: visible in menu, blocks control, cannot be silently dismissed");
         _snapshot=(KzSnapshot){.hottest=-1,.status=KZ_OFFLINE};
         [self refreshStatus];
         if (!_item.button.image.template) exit(26);

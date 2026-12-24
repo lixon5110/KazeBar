@@ -71,6 +71,15 @@ def test(browser, name):
                     assert get('#notice').is_visible(), issue
                     if guard: assert not get('#apply').is_visible() or get('#apply').is_disabled()
                     visible_ok((scheme,n,issue));cases+=1
+        for n in (3,4,6,10):
+            for failure in ('ok','unconfirmed'):
+                show(n,issue=failure)
+                visible_ok((scheme,n,failure));cases+=1
+                assert get('#rows .number').count()==n and get('#rows').evaluate('e=>e.scrollHeight>e.clientHeight')
+                assert get('#actions').evaluate('e=>e.getBoundingClientRect().bottom<=document.querySelector("footer").getBoundingClientRect().top+1')
+            show(n,phase='active',eligible='inUse')
+            assert get('#automatic').is_enabled()
+            visible_ok((scheme,n,'active'));cases+=1
         show()
         get('#options').click();visible_ok((scheme,'settings'));cases+=1
         get('#backBtn').click()
@@ -89,6 +98,10 @@ def test(browser, name):
         assert get('#apply').is_disabled(),bad
         press('.number','Enter')
         assert get('.number').input_value()=='2780'
+    get('.number').fill('abc')
+    press('.number','ArrowUp')
+    assert get('.number').input_value()=='2830' and get('#apply').is_enabled()
+    press('.number','ArrowDown');press('.number','Enter')
     assert not page.evaluate('sent.some(m=>m.type==="apply")')
     get('#apply').click()
     assert last()=={'type':'apply','rpm':[2780],'seconds':900}
@@ -228,6 +241,11 @@ def test(browser, name):
             get('#copyProbe').click();assert last()=={'type':'copyProbe'},(last(),name,n,scheme,errors)
             page.evaluate('window.kazeCopied(true)')
             assert get('#copyProbe').inner_text()=='已复制'
+            show(n,results=results,restored=True,probeIssue='ok',phase='active',eligible='inUse')
+            assert '上次' in get('#testTitle').inner_text() and '请先结束' in get('#testStatus').inner_text()
+            show(n,results=results,restored=True,probeIssue='ok',issue='unconfirmed')
+            assert '通过' not in get('#testTitle').inner_text() and '重新启动' in get('#testStatus').inner_text()
+            assert get('#startTest').is_disabled()
             show(n,results=results,restored=False,issue='restore',probeIssue='restore')
             assert get('#startTest').is_disabled() and '无法确认' in get('#testStatus').inner_text()
             assert get('#testTitle').inner_text()=='自检未通过'

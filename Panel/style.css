@@ -84,6 +84,10 @@ h1 span{font-size:11px;font-weight:400;color:var(--quiet);margin-left:2px}
 #link svg{width:16px;height:16px;stroke-width:2}
 #link[aria-pressed=true]{color:var(--accent)}
 #rows{display:flex;flex-direction:column;gap:9px}
+/* Keep restore and quit reachable even on a controller with extra fans. */
+#monitor:has(.many) #rows{max-height:96px;overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain}
+#monitor:has(.many) .adjust-row{flex:none}
+body.has-notice #monitor:has(.many) #rows{max-height:64px}
 .adjust-row{display:grid;grid-template-columns:minmax(0,1fr) 58px;align-items:center;gap:12px;min-height:43px}
 .adjust-row.with-label{grid-template-columns:14px minmax(0,1fr) 58px}
 .row-title{font-weight:550;font-size:13px;color:var(--dim);align-self:start;line-height:25px}
@@ -104,7 +108,9 @@ button.primary:hover:enabled{background:var(--accent-hover)}
 button.secondary{background:var(--fill);color:var(--ink)}
 button.secondary:disabled{opacity:1;color:var(--quiet)}
 #notice{display:flex;gap:6px;align-items:flex-start;flex:none;font-size:12px;line-height:17px;color:var(--hint);background:var(--hintbg);padding:8px 10px;border-radius:8px;margin:1px 0 7px}
-#notice svg{width:15px;height:15px;margin-top:1px}
+#notice svg{width:15px;height:15px;margin-top:1px;flex:none}
+#notice span{flex:1}
+#rescan{flex:none;align-self:center;color:inherit;text-decoration:underline;text-underline-offset:3px}
 #notice.info{color:var(--accent);background:var(--soft)}
 #notice.danger{color:var(--red);background:var(--redbg)}
 #empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;margin:12px 10px 32px}

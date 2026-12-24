@@ -309,7 +309,9 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     if (!_item) return;
     int top=-1;
     NSMutableString *tip=[NSMutableString stringWithString:@"KazeBar"];
-    if (_alert.length) [tip appendFormat:@" · %@",_alert];
+    BOOL critical=_issue==KZ_RESTORE || _issue==KZ_UNCONFIRMED;
+    if (critical) [tip appendString:@" · 无法确认恢复自动调速，请停止高负载任务并检查风扇。"];
+    else if (_alert.length) [tip appendFormat:@" · %@",_alert];
     if (_boostLeft) [tip appendFormat:@" · 临时全速 %u:%02u",_boostLeft/60,_boostLeft%60];
     else if (_testing) [tip appendString:@" · 风扇自检"];
     else if (_smart) [tip appendString:_wanted.action==KZ_TURBO?@" · 极速散热":@" · 智能调速"];
@@ -327,13 +329,13 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         [tip appendString:@"\n滚轮微调 50 RPM，独立时按住 ⌥ 调风扇 2"];
     _item.button.toolTip=tip;
     NSMutableArray *parts=[NSMutableArray array];
-    if (_alert.length) [parts addObject:@"!"];
+    if (critical || _alert.length) [parts addObject:@"!"];
     if ([_prefs boolForKey:PrefTemp] && _snapshot.hottest>0)
         [parts addObject:[NSString stringWithFormat:@"%d°",_snapshot.hottest]];
     if ([_prefs boolForKey:PrefRPM] && top>=0)
         [parts addObject:[NSString stringWithFormat:@"%d",top]];
     // Always leave a clickable fallback when telemetry disappears.
-    BOOL icon=[_prefs boolForKey:PrefIcon] || !parts.count;
+    BOOL icon=[_prefs boolForKey:PrefIcon] || !parts.count || critical;
     if ((BOOL)(_item.button.image!=nil)!=icon) _item.button.image=icon?_icon:nil;
     NSString *title=[parts componentsJoinedByString:@" "];
     if (title.length && icon) title=[@" " stringByAppendingString:title];
@@ -1003,8 +1005,8 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     // A noncritical UI error or timer must not dismiss a failed recovery.
     if ((_issue==KZ_RESTORE || _issue==KZ_UNCONFIRMED) && issue!=_issue) { [self render];return; }
     _issue=issue;
-    _clearIssue=issue==KZ_RESTORE || issue==KZ_UNCONFIRMED ? 0 : kz_millis()+16000;
-    [self render];
+    _clearIssue=issue==KZ_OK || issue==KZ_RESTORE || issue==KZ_UNCONFIRMED ? 0 : kz_millis()+16000;
+    [self refreshStatus];[self render];
 }
 - (void)phase:(Phase)value {
     _phase=value;_phaseTime=kz_millis();
@@ -1212,6 +1214,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 - (void)willSleep:(NSNotification *)note {
     (void)note;
     _asleep=YES;
+    [_keys clearHeldKeys];
     [self invalidateReadings];
     [self stop:KZ_SLEEP];
     dispatch_async(_reader,^{ kz_close(&self->_hardware); self->_meter.ready=false; });
@@ -1257,8 +1260,11 @@ static int diagnose(void) {
     kz_scan(&bus,&s);
     printf("KazeBar %s | %s | fans %d | peak %d C | thermal %d\n",
         [KZ_ARCH UTF8String],kz_translated()?"translated":kz_error_key(s.status),s.count,s.hottest,s.thermal);
-    for (int i=0;i<s.count;i++) printf("fan %d: %d RPM, %d..%d, mode %d, target %d RPM\n",
-        i+1,s.fans[i].rpm,s.fans[i].minimum,s.fans[i].maximum,s.fans[i].mode,s.fans[i].target);
+    for (int i=0;i<s.count;i++) {
+        const KzFan *f=&s.fans[i];
+        printf("fan %d: %d RPM, %d..%d, mode %d, target %d RPM\n",
+               i+1,f->rpm,f->minimum,f->maximum,f->mode,f->target);
+    }
     kz_close(&hw);
     return s.status==KZ_OFFLINE?2:0;
 }

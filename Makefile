@@ -3,7 +3,7 @@ CFLAGS ?= -O2
 WARN = -Wall -Wextra -Werror -pedantic
 BUILD = .build
 .PHONY: test core session smc delayed policy ui mac
-test: core session smc delayed policy features stress lock
+test: core session smc delayed policy features stress lock recorder
 core:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Tests/FanTests.c -o $(BUILD)/core
@@ -48,3 +48,7 @@ lock:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Native Native/GuardLock.c Tests/LockTests.c -o $(BUILD)/lock
 	$(BUILD)/lock
+
+.PHONY: recorder
+recorder:
+	python3 Tests/RecorderTests.py

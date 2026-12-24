@@ -48,11 +48,15 @@ static OSStatus dispatchHotKey(EventHandlerCallRef next,EventRef event,void *con
     _perform=[perform copy];
     return YES;
 }
+- (void)clearHeldKeys {
+    // A key-up event may be lost when the computer sleeps.
+    for (int i=0;i<4;i++) _held[i]=NO;
+}
 - (void)disable {
+    [self clearHeldKeys];
     for (int i=0;i<4;i++) {
         if (_registered[i]) UnregisterEventHotKey(_registered[i]);
         _registered[i]=NULL;
-        _held[i]=NO;
     }
     if (_handler) RemoveEventHandler(_handler);
     _handler=NULL;
@@ -112,8 +116,12 @@ BOOL kz_test_shortcuts(void) {
             if (status!=noErr) return NO;
         }
     }
-    [keys disable];
     if (seen!=1234) return NO;
+    [keys pressed:KazeAutomatic down:YES];
+    [keys clearHeldKeys];
+    [keys pressed:KazeAutomatic down:YES];
+    [keys disable];
+    if (seen!=123444) return NO;
     KazeWheel *wheel=[[KazeWheel alloc] initWithFrame:NSMakeRect(0,0,30,22)];
     __block int steps=0;
     wheel.onStep=^(int step,BOOL second) { steps+=second?step*10:step; };

@@ -83,6 +83,20 @@ def exercise(browser, scheme, n):
     show(temp=-1,eligible='sensor')
     assert el('#apply').is_hidden() and el('#phase').inner_text()=='仅监测'
     assert '温度' in el('#notice').inner_text()
+    for status in ['sensor','inUse','offline','readOnly']:
+        show(eligible=status)
+        assert el('#rescan').is_visible() and el('#apply').is_hidden()
+        fit('main')
+        count=page.evaluate('sent.length')
+        click('#rescan');check({'type':'retry'})
+        assert page.evaluate('sent.length')==count+1
+    show(eligible='sensor',issue='unconfirmed')
+    assert el('#rescan').is_hidden() and '重新启动' in el('#notice').inner_text()
+    show(thermal=-1);assert el('#apply').is_disabled()
+    show(fans=[dict(min=1000,max=6200,target=3600,rpm=-1)])
+    assert el('#apply').is_disabled()
+    show(phase='active',eligible='readOnly',fans=[dict(min=-1,max=-1,target=-1,rpm=-1)])
+    assert el('#apply').is_disabled() and el('.number').is_disabled() and el('#automatic').is_enabled()
     show(temp=85);assert el('#apply').is_disabled()
     show(alert='风扇 1 有散热需求但持续停转，请检查。')
     assert '停转' in el('#notice').inner_text()

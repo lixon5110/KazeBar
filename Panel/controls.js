@@ -98,7 +98,9 @@
     if (!managed()) return;
     byId('detailHeading').textContent=snap.testing?'自检中':(active()?'目标转速':'系统控制');
     const values=snap.fans.map(f=>f.target>0?f.target:'—');
-    byId('detailTarget').textContent=active() ? values.join(' / ')+' RPM' : loads();
+    const detail=active() ? values.join(' / ')+' RPM' : loads();
+    byId('detailTarget').textContent=detail;
+    byId('detailTarget').title=detail;
     byId('detailText').textContent=snap.testing?'正在核对实测转速。在设置中打开“风扇自检”可查看详情。':
       snap.phase==='authorizing'?'授权后开始本次调速。':snap.phase==='ending'?'正在确认系统已接管风扇。':policyStatus();
   }
@@ -175,22 +177,25 @@
       el(row,'td','',delta===null?'—':(delta>0?'+':'')+delta);
     });
     const issue=snap.probeIssue || 'ok';
-    const success=done && rows.every(r=>r.passed) && snap.restored && issue==='ok';
+    const critical=['restore','unconfirmed'].includes(snap.issue);
+    const success=done && !critical && rows.every(r=>r.passed) && snap.restored && issue==='ok';
     byId('testTitle').textContent=run?({authorizing:'等待授权',starting:'正在提速',ending:'正在恢复'}[snap.phase] || '正在检查响应'):
-      success?'自检通过':done?(['sleep','cancelled'].includes(issue)?'自检中止':'自检未通过'):'准备自检';
+      critical && issue==='ok'?'恢复状态待确认':
+      success?(checkIdle()?'自检通过':'上次自检通过'):done?(['sleep','cancelled'].includes(issue)?'自检中止':'自检未通过'):'准备自检';
     byId('testTime').textContent=run && snap.remaining?'剩余 '+snap.remaining+' 秒':'RPM';
     const tooHot=snap.temp>=65 || snap.thermal!==0;
     const available=canControl() && checkIdle() && snap.temp>0 && !tooHot && snap.fans.every(f=>
       f.max-Math.max(f.min,f.rpm,f.target)>=500);
     let status='系统自动调速 · 响应检查最长 15 秒';
     if (run) status=snap.phase==='ending'?'正在核对自动调速状态。':'完成后将自动交还系统。可随时取消。';
+    else if (critical) status=messages[snap.issue];
+    else if (!checkIdle()) status='请先结束当前调速。';
     else if (done) status=snap.restored?'已确认恢复系统调速。':'无法确认恢复，请检查风扇并重新启动 Mac。';
     else if (messages[issue]) status=messages[issue];
-    else if (!checkIdle()) status='请先结束当前调速。';
     else if (!available) status=messages[snap.eligible] || messages[snap.issue] ||
       (tooHot?'请等温度降至 65 °C 以下且热状态正常。':snap.temp<=0?'无法读取温度。':messages.headroom);
     byId('testStatus').textContent=status;
-    byId('testStatus').className=success?'passed':done && !snap.restored?'failed':'';
+    byId('testStatus').className=success && checkIdle()?'passed':critical || (done && !snap.restored)?'failed':'';
     byId('testHint').textContent=done && issue!=='ok'?(messages[issue] || '响应检查未完成。'):
       '请在热状态正常、温度低于 65 °C 时运行。需要本次管理员授权。';
     const btn=byId('startTest');

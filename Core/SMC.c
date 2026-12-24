@@ -39,7 +39,9 @@ KzIO kz_smc_read(KzSMC *smc, uint32_t key, KzValue *v) {
     if (result!=KZ_FOUND) return result;
     KzFrame cmd={.key=key,.size=info.size,.command=read_bytes},out;
     result=exchange(smc,&cmd,&out);
-    if (result!=KZ_FOUND) { smc->count=0; return result; }
+    // The metadata established that the key exists. Even "not found" at
+    // this point means the read failed, not that a safety key is optional.
+    if (result!=KZ_FOUND) { smc->count=0; return KZ_IO_ERROR; }
     v->size=info.size;
     v->type=info.type;
     memcpy(v->bytes,out.bytes,v->size);
@@ -68,5 +70,7 @@ bool kz_smc_write(KzSMC *smc, uint32_t key, const KzValue *v) {
     if (metadata(smc,key,&info)!=KZ_FOUND || info.size!=v->size || info.type!=v->type) return false;
     KzFrame cmd={.key=key,.size=v->size,.command=write_bytes},out;
     memcpy(cmd.bytes,v->bytes,v->size);
-    return exchange(smc,&cmd,&out)==KZ_FOUND;
+    if (exchange(smc,&cmd,&out)==KZ_FOUND) return true;
+    smc->count=0;
+    return false;
 }

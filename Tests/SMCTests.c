@@ -52,9 +52,16 @@ int main(void) {
         CHECK(kz_smc_read(&smc,123,&v)==KZ_IO_ERROR);
         t.errorCommand=9; t.fwStatus=1; CHECK(kz_smc_read(&smc,124,&v)==KZ_IO_ERROR);
         t.errorCommand=5; t.fwStatus=0; CHECK(kz_smc_read(&smc,KZ_FNUM,&v)==KZ_IO_ERROR);
+        // A missing key during metadata lookup is optional. Failure to
+        // fetch the value of a key which did exist is a lost reading.
+        t.errorCommand=5; t.fwStatus=0x84;
+        uint32_t switchKey=a?KZ_TEST:KZ_MASK;
+        CHECK(kz_smc_read(&smc,switchKey,&v)==KZ_IO_ERROR && !smc.count && !v.size);
+        t.errorCommand=0;
+        CHECK(kz_smc_read(&smc,switchKey,&v)==KZ_FOUND);
         t.errorCommand=6; t.fwStatus=1;
         v=a?real(2300):fixed(2300);
-        CHECK(!kz_smc_write(&smc,kz_fan_key(1,'T','g'),&v));
+        CHECK(!kz_smc_write(&smc,kz_fan_key(1,'T','g'),&v) && !smc.count);
         t.errorCommand=0;
         CHECK(!kz_smc_write(&smc,kz_fan_key(1,'M','n'),&v));
         CHECK(!kz_smc_write(&smc,kz_fan_key(1,'M','x'),&v));

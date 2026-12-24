@@ -29,6 +29,25 @@ static NSDictionary *readDocument(NSURL *url) {
     return importSettings(data);
 }
 
+#ifdef KAZE_SMOKE
+// Exercise the same file reader as the picker using only disposable data.
+BOOL kz_test_profile_files(NSData *encoded) {
+    NSFileManager *files=NSFileManager.defaultManager;
+    NSURL *dir=[files.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    if (![files createDirectoryAtURL:dir withIntermediateDirectories:NO attributes:nil error:NULL]) return NO;
+    NSURL *plain=[dir URLByAppendingPathComponent:@"散热 '配置'.json"];
+    NSURL *link=[dir URLByAppendingPathComponent:@"link.json"];
+    NSURL *pipe=[dir URLByAppendingPathComponent:@"pipe.json"];
+    BOOL ok=[encoded writeToURL:plain atomically:YES] && [readDocument(plain) isEqual:importSettings(encoded)] &&
+        !readDocument(dir) && !readDocument([NSURL URLWithString:@"https://example.invalid/config"]) &&
+        [files createSymbolicLinkAtURL:link withDestinationURL:plain error:NULL] && !readDocument(link) &&
+        !mkfifo(pipe.fileSystemRepresentation,0600) && !readDocument(pipe) &&
+        [[NSData data] writeToURL:plain atomically:YES] && !readDocument(plain) &&
+        [[NSMutableData dataWithLength:KazeFileLimit+1] writeToURL:plain atomically:YES] && !readDocument(plain);
+    return [files removeItemAtURL:dir error:NULL] && ok;
+}
+#endif
+
 void presentProfileFile(NSWindow *parent,NSUserDefaults *prefs,BOOL importing,
                         void (^completion)(NSString *hint,BOOL changed)) {
     NSSavePanel *picker;

@@ -45,7 +45,8 @@
   const active = () => snap?.phase === 'active';
   const managed = () => !!(snap?.smart || snap?.testing);
   const canChange = () => !snap?.testing && !!snap?.fans.length && snap.fans.every(safeFan) &&
-    !['restore','unconfirmed'].includes(snap.issue) && snap.temp>0 && snap.temp<85 && snap.thermal<2 &&
+    !['restore','unconfirmed'].includes(snap.issue) && snap.temp>0 && snap.temp<85 && snap.thermal>=0 && snap.thermal<2 &&
+    snap.fans.every(f=>Number.isInteger(f.rpm) && f.rpm>=0 && f.rpm<=16383) &&
     (snap.eligible==='ok' || (active() && snap.eligible==='inUse'));
   const canControl = () => (!managed() || manualPreview) && canChange();
   const svgNS = 'http://www.w3.org/2000/svg';
@@ -107,6 +108,7 @@
       e.preventDefault();
       const v=clamp(targets[i]+(e.shiftKey?10:50)*delta,f.min,f.max);
       num.value=v;
+      num.removeAttribute('aria-invalid');
       setGoal(i,v);
     };
     bar.addEventListener('keydown',adjust);
@@ -187,7 +189,11 @@
       const showTarget=safeFan(f) && goal>=f.min && (managed() && !manualPreview?active():!byId('adjust').hidden);
       r.pointer.style.display=showTarget?'':'none';
       r.gauge.title='实测 '+r.rpm.textContent+' RPM'+(showTarget?' · 圆点为目标 '+goal+' RPM':'');
-      if (!safeFan(f)) return;
+      if (!safeFan(f)) {
+        r.bar.disabled=r.num.disabled=true;
+        r.num.value='';
+        return;
+      }
       r.bar.value=targets[i];
       r.bar.style.setProperty('--percent',((targets[i]-f.min)/(f.max-f.min)*100)+'%');
       r.bar.setAttribute('aria-valuetext',targets[i]+' RPM');
@@ -265,6 +271,8 @@
     byId('degrees').textContent=snap.temp>0?snap.temp+' °C':['热状态正常','轻度热压力','热压力高','热压力严重'][snap.thermal] || '温度未知';
     if(snap.phase==='authorizing') msg='仅本次调速需要 macOS 管理员确认。不会保存密码。';
     if (!msg && snap.alert) msg=snap.alert;
+    byId('rescan').hidden=!n || critical || !checkIdle() ||
+      !['readOnly','offline','sensor','inUse'].includes(issue);
     byId('notice').hidden=!msg;
     byId('notice').className=critical?'danger':['expired','sleep','cancelled'].includes(issue)||snap.phase==='authorizing'?'info':'';
     byId('notice').querySelector('span').textContent=msg;
@@ -304,6 +312,7 @@
   on('closeBtn',()=>send('hide'));
   on('quit',()=>send('quit'));
   on('retry',()=>send('retry'));
+  on('rescan',()=>send('retry'));
   on('link',()=>{
     prefs.linked=!prefs.linked;
     if(prefs.linked) setGoal(0,targets[0]);

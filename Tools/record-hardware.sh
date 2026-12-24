@@ -12,8 +12,27 @@ if [[ ! -x "$binary" ]]; then
     echo 'Installed KazeBar executable not found.' >&2
     exit 2
 fi
-initial=$("$binary" --diagnose)
-if [[ "$initial" != *"| ok | fans $expected |"* ]]; then
+# Preserve diagnostics even if the executable exits before reporting fans.
+initial=$("$binary" --diagnose) || {
+    code=$?
+    printf '%s\n' "$initial" >&2
+    echo 'Could not start read-only diagnostics. No sampling was started.' >&2
+    exit "$code"
+}
+# "inUse" can mask a heat warning. Check the temperature and system
+# thermal pressure independently during both automatic and manual modes.
+valid_sample() {
+    local pattern="^KazeBar (arm64|x86_64) [|] (ok|inUse) [|] fans $expected [|] peak ([1-9][0-9]?) C [|] thermal [01]$"
+    local line
+    while IFS= read -r line; do
+        if [[ "$line" =~ $pattern ]]; then
+            [[ "${BASH_REMATCH[3]}" -lt 85 ]]
+            return
+        fi
+    done <<< "$1"
+    return 1
+}
+if [[ "$initial" != *"| ok | fans $expected |"* ]] || ! valid_sample "$initial"; then
     printf '%s\n' "$initial" >&2
     echo 'Start with the expected number of fans in system automatic mode, under light load.' >&2
     exit 2
@@ -23,9 +42,11 @@ printf 'Mac %s | macOS %s | arch %s | expected fans %s\n' \
 printf 'Sampling for up to 120 seconds. Press Ctrl-C to stop recording.\n'
 for ((sample=0; sample<120; sample++)); do
     printf '\n%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-    if ! "$binary" --diagnose; then
-        echo 'Could not read the fan controller. Stop the test and return to system automatic mode.' >&2
+    if ! reading=$("$binary" --diagnose) || ! valid_sample "$reading"; then
+        printf '%s\n' "$reading"
+        echo 'Unsafe temperature, missing readings or changed fan count. Stop the test and return to system automatic mode.' >&2
         exit 1
     fi
+    printf '%s\n' "$reading"
     sleep 1
 done

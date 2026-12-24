@@ -7,6 +7,7 @@ typedef NS_ENUM(NSUInteger,KazeShortcut) {
 @interface KazeKeys : NSObject
 - (BOOL)enable:(void (^)(KazeShortcut shortcut))perform;
 - (void)disable;
+- (void)clearHeldKeys;
 @end
 
 // Hit-tests only scroll events. All other hit tests go to the normal status

@@ -68,6 +68,16 @@ static void intel(void) {
         CHECK(kz_restore(&c) && !kz_claimed(&c));
         CHECK((unsigned)(v->bytes[0]*256+v->bytes[1])==mask);
     }
+    for (int i=0;i<2;i++) {
+        KzControl legacy=fake_open(&m,false,2);
+        m.missing=kz_fan_key(i,'M','d');
+        put(&m,KZ_MASK,word(1<<i));
+        KzSnapshot s;
+        CHECK(kz_scan(&legacy.bus,&s)==KZ_IN_USE && !s.fans[i].modeKey &&
+              s.fans[i].mode==1 && s.fans[1-i].mode==0);
+        put(&m,KZ_MASK,word(0));
+        CHECK(kz_scan(&legacy.bus,&s)==KZ_OK && !s.fans[i].mode);
+    }
     KzControl c=fake_open(&m,false,1);
     m.missing=kz_fan_key(0,'M','d');
     CHECK(kz_set(&c,pair,1)==KZ_OK && kz_restore(&c));
