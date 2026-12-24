@@ -8,16 +8,18 @@
 
 ## 下载
 
-**macOS 13 或更高版本**　·　[0.4.0 Beta 1 发布说明](https://github.com/lixon5110/KazeBar/releases/tag/v0.4.0-beta.1)　·　[SHA-256 校验值](https://github.com/lixon5110/KazeBar/releases/download/v0.4.0-beta.1/SHA256SUMS.txt)
+**macOS 13 或更高版本**　·　[0.4.1 Beta 1 发布说明](https://github.com/lixon5110/KazeBar/releases/tag/v0.4.1-beta.1)　·　[SHA-256 校验值](https://github.com/lixon5110/KazeBar/releases/download/v0.4.1-beta.1/SHA256SUMS.txt)
 
 打开 ** → 关于本机**，根据“芯片”或“处理器”选择安装包。单风扇与双风扇共用同一版，打开后自动识别。
 
 | 关于本机显示 | 下载 DMG |
 | --- | --- |
-| **芯片** 为 Apple M 系列 | [**Apple 芯片版 · ARM64**](https://github.com/lixon5110/KazeBar/releases/download/v0.4.0-beta.1/KazeBar-0.4.0-Apple-Silicon-arm64.dmg) |
-| **处理器** 为 Intel | [**Intel 版 · x86_64**](https://github.com/lixon5110/KazeBar/releases/download/v0.4.0-beta.1/KazeBar-0.4.0-Intel-x86_64.dmg) |
+| **芯片** 为 Apple M 系列 | [**Apple 芯片版 · ARM64**](https://github.com/lixon5110/KazeBar/releases/download/v0.4.1-beta.1/KazeBar-0.4.1-Apple-Silicon-arm64.dmg) |
+| **处理器** 为 Intel | [**Intel 版 · x86_64**](https://github.com/lixon5110/KazeBar/releases/download/v0.4.1-beta.1/KazeBar-0.4.1-Intel-x86_64.dmg) |
 
 > **公开测试版**　两版都已在 macOS 上构建并从 DMG 启动。调速和恢复通过了模拟控制器测试，尚未在实体单风扇、双风扇 Mac 上验证。部分机型只允许查看数据。[查看机型兼容性](docs/compatibility.md)。没有内置风扇的 Mac（如 Apple 芯片版 MacBook Air）无需安装。
+
+**0.4.1 修复**　温度快速上升时会及时提高目标。助手在每次写入前检查取消和超时，等待应用期间会检查传感器是否掉线，恢复时会核对指令回执和实际模式。详见[本次排查与验证](docs/verification.md)。
 
 ## 安装
 
@@ -32,17 +34,17 @@
 <details>
 <summary>如何核对 DMG 校验值</summary>
 
-在“终端”中执行下面的命令，将输出与 [SHA256SUMS.txt](https://github.com/lixon5110/KazeBar/releases/download/v0.4.0-beta.1/SHA256SUMS.txt) 中同名文件的值逐字比对。
+在“终端”中执行下面的命令，将输出与 [SHA256SUMS.txt](https://github.com/lixon5110/KazeBar/releases/download/v0.4.1-beta.1/SHA256SUMS.txt) 中同名文件的值逐字比对。
 
 ```sh
-shasum -a 256 ~/Downloads/KazeBar-0.4.0-*.dmg
+shasum -a 256 ~/Downloads/KazeBar-0.4.1-*.dmg
 ```
 
 </details>
 
 ## 软件截图
 
-以下 16 张截图来自 macOS 上运行的 KazeBar 0.4 测试面板。温度、转速、应用规则和自检结果使用演示数据。点图可查看原图。
+以下 16 张截图来自 macOS 上运行的 KazeBar 0.4.1 测试面板。温度、转速、应用规则和自检结果使用演示数据。点图可查看原图。
 
 ### 单风扇与双风扇
 
@@ -88,6 +90,8 @@ shasum -a 256 ~/Downloads/KazeBar-0.4.0-*.dmg
 ## 快速上手
 
 中央数字和绿色弧线显示实测 RPM，圆点标出目标。右上角显示可读取的 CPU 和 GPU 温度中的最高值。
+
+如果只看到转速、没有调速滑杆，请看下方提示。关闭其他调速工具后点 **重新检测**，这一步只读取数据。若仍显示“仅监测”，请让 macOS 继续调速。
 
 | 模式 | 怎么用 |
 | --- | --- |
@@ -146,7 +150,7 @@ shasum -a 256 ~/Downloads/KazeBar-0.4.0-*.dmg
 
 建议在低负载下打开 **设置 → 风扇自检**。自检需要热状态正常、温度低于 65 °C 且每只风扇都有可提速余量。助手短暂提高目标，连续读取实际转速，再核对系统是否已经接管。可随时取消。点“复制结果”会将最近两次采样和恢复结果写入剪贴板，方便自行保存。
 
-调速依赖 AppleSMC 的非公开接口。请退出其他调速工具，避免在高负载下压低转速。温度达到 85 °C、系统热压力过高、监测中断、实测转速持续偏离目标或系统即将睡眠时，助手会尝试恢复自动调速。**如提示无法确认恢复，请停止高负载任务并重新启动 Mac。**
+调速依赖 AppleSMC 的非公开接口。请退出其他调速工具，避免在高负载下压低转速。温度达到 85 °C、系统热压力过高、监测中断、实测转速持续偏离目标或系统即将睡眠时，助手会尝试恢复自动调速。**如提示无法确认恢复，请停止高负载任务并重新启动 Mac。** 关闭警告弹窗后，面板仍会保留提示，已显示的菜单栏图标旁会保留 **!**，本次运行中不能再次接管。
 
 日常查看无需授权。调速和自检需要 macOS 管理员确认。KazeBar 不保存密码，不安装常驻提权服务，不请求辅助功能、输入监控、录屏、通知或完全磁盘访问权限。应用规则和采样数据均在本机处理，不会自动上传。
 

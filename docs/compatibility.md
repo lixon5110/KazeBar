@@ -2,7 +2,7 @@
 
 [下载安装包](../README.md#下载)　·　[实机自检步骤](hardware-test.md)　·　[提交兼容性反馈](https://github.com/lixon5110/KazeBar/issues/new?template=compatibility.yml)
 
-KazeBar 0.4.0 Beta 1 需要 macOS 13 或更高版本。架构决定下载安装包的选择。能否调速，还取决于具体机型、系统版本和固件开放的 AppleSMC 接口。
+KazeBar 0.4.1 Beta 1 需要 macOS 13 或更高版本。架构决定下载安装包的选择。能否调速，还取决于具体机型、系统版本和固件开放的 AppleSMC 接口。
 
 ## 实机记录
 

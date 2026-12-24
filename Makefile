@@ -62,3 +62,10 @@ faults:
 .PHONY: coverage
 coverage:
 	bash Tests/Coverage.sh
+
+# Optional real-time regression, intentionally separate from fast unit tests.
+.PHONY: realtime
+realtime:
+	@mkdir -p $(BUILD)
+	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Core/Session.c Core/Policy.c Tests/RealtimeTests.c -pthread -o $(BUILD)/realtime
+	bash Tests/Realtime.sh "$(BUILD)/realtime"
