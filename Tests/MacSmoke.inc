@@ -295,6 +295,25 @@
                 printf("PASS native linked wheel: %d fans, 91 C, 50 RPM increase from distinct targets\n",KAZE_TEST_FANS);
                 for (int i=0;i<KAZE_TEST_FANS;i++)
                     _snapshot.fans[i].target=_snapshot.fans[i].rpm=_goals[i];
+                [self render];
+                [_web evaluateJavaScript:@"(()=>{const fields=[...document.querySelectorAll('#rows .number')];"
+                    "const button=document.getElementById('apply');"
+                    "if (!fields.length || !button.disabled) return false;"
+                    "fields[0].focus();"
+                    "fields[0].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));"
+                    "if (button.disabled || fields.some((n,i)=>+n.value!==(i?6600:6100))) return false;"
+                    "button.click();return true})()" completionHandler:^(id result,NSError *err){
+                        if (err || ![result boolValue]) exit(103);
+                    }];
+                stage=11;
+            }
+            break;
+        case 11:
+            if (_phase==Active && _goals[0]==6100) {
+                if (_peer!=peer || (KAZE_TEST_FANS==2 && _goals[1]!=6600)) exit(104);
+                printf("PASS native linked keys: %d fans, 91 C, 50 RPM draft and confirmed command\n",KAZE_TEST_FANS);
+                for (int i=0;i<KAZE_TEST_FANS;i++)
+                    _snapshot.fans[i].target=_snapshot.fans[i].rpm=_goals[i];
                 _snapshot.hottest=95;
                 [self render];
                 [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];

@@ -40,7 +40,7 @@
     f.min > 0 && f.max > f.min && f.max <= 16383;
   const fmtTime = left => Math.floor(left / 60)+':'+String(left % 60).padStart(2,'0');
   let snap, page='main', rows=[], targets=[], floors=[], config='', prefs={}, editing=-1, rulesKey='';
-  let awaiting=false,manualPreview=false;
+  let awaiting=false,manualPreview=false,relativeDraft=false,individualFloors=[];
   const locked = () => awaiting || ['authorizing','starting','ending'].includes(snap?.phase);
   const active = () => snap?.phase === 'active';
   const managed = () => !!(snap?.smart || snap?.testing);
@@ -64,11 +64,15 @@
     return snap.fans.map((f,i)=>Math.max(values[i],mappedRPM(values[lead],snap.fans[lead],f)));
   }
   function updateFloors() {
-    const fans=snap.fans;
-    floors=fans.map(f=>f.min);
-    if (!hot() || !canChange()) return;
-    floors=fans.map(f=>fullOnly()?f.max:clamp(Math.max(f.rpm,f.target),f.min,f.max));
-    if (prefs.linked && fans.length>1) floors=linkUp(floors);
+    const limited=hot() && canChange();
+    individualFloors=snap.fans.map(f=>!limited?f.min:fullOnly()?f.max:
+      clamp(Math.max(f.rpm,f.target),f.min,f.max));
+    floors=limited && prefs.linked && snap.fans.length>1?linkUp(individualFloors):individualFloors;
+  }
+  // Already-applied targets may differ even when the panel reopens linked.
+  // An arrow is a step from each target. Absolute edits share one ratio.
+  function editFloors(relative) {
+    return relative && active() && !managed()?individualFloors:floors;
   }
   const svgNS = 'http://www.w3.org/2000/svg';
   function shape(parent, tag, attrs) {
@@ -127,11 +131,9 @@
       const delta = {ArrowRight:1,ArrowLeft:-1,ArrowUp:1,ArrowDown:-1}[e.key];
       if (!delta || (e.target === num && ['ArrowLeft','ArrowRight'].includes(e.key))) return;
       e.preventDefault();
-      if (delta<0 && targets[i]<=floors[i]) return;
-      const v=clamp(targets[i]+(e.shiftKey?10:50)*delta,floors[i],f.max);
-      num.value=v;
-      num.removeAttribute('aria-invalid');
-      setGoal(i,v,true);
+      if (locked() || !canControl() || (delta<0 && targets[i]<=editFloors(true)[i])) return;
+      setGoal(i,targets[i]+(e.shiftKey?10:50)*delta,true);
+      num.value=targets[i];
     };
     bar.addEventListener('keydown',adjust);
     num.addEventListener('keydown',e=>{
@@ -162,22 +164,23 @@
   }
   function setGoal(index,rpm,relative=false) {
     if(locked() || !canControl()) return;
-    const source=snap.fans[index];
-    rpm=clamp(rpm,floors[index],source.max);
+    const source=snap.fans[index],low=editFloors(relative);
     const previous=targets[index];
-    targets[index]=rpm;
+    relativeDraft=relative;
+    targets[index]=clamp(rpm,low[index],source.max);
     rows[index].num.removeAttribute('aria-invalid');
     if (prefs.linked) snap.fans.forEach((f,i)=>{
-      if(i!==index) {
-        // Mapping a rounded slider value back through a different RPM
-        // span can lose several RPM. Preserve the other fan's own floor.
-        const mapped=mappedRPM(rpm,source,f);
-        // Keyboard steps, like the menu wheel, are relative to each fan.
-        // A slider drag or a typed value deliberately sets a shared ratio.
-        const offset=relative?targets[i]-mappedRPM(previous,source,f):0;
-        targets[i]=clamp(mapped+offset,floors[i],f.max);
-        rows[i].num.removeAttribute('aria-invalid');
+      if (i===index) return;
+      // Scale the requested step before clamping. A peer at its limit
+      // must neither magnify the step nor prevent another fan moving.
+      let value=mappedRPM(relative?rpm:targets[index],source,f);
+      if (relative) {
+        if (rpm<previous && targets[i]<=low[i]) return;
+        const step=value-mappedRPM(previous,source,f);
+        value=targets[i]+(step || Math.sign(rpm-previous));
       }
+      targets[i]=clamp(value,low[i],f.max);
+      rows[i].num.removeAttribute('aria-invalid');
     });
     renderFans();refreshButtons();
   }
@@ -233,10 +236,10 @@
         r.num.value='';
         return;
       }
-      const low=Math.min(floors[i],targets[i]),fixed=low===f.max;
+      const low=Math.min(editFloors(relativeDraft)[i],targets[i]),fixed=low===f.max;
       r.row.classList.toggle('fixed',fixed);
       r.lower.textContent=fixed?'全速':low;
-      r.num.title=fixed?'当前仅可全速散热':'输入 '+low+' 至 '+f.max+' RPM，或用方向键微调';
+      r.num.title=fixed?'当前仅可全速散热':'输入 '+floors[i]+' 至 '+f.max+' RPM，或用方向键微调';
       r.bar.min=fixed?f.min:low;
       r.bar.value=targets[i];
       r.bar.style.setProperty('--percent',(fixed?100:(targets[i]-low)/(f.max-low)*100)+'%');
@@ -282,8 +285,10 @@
        snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
       if (editing>=0) rows[editing]?.num.blur();
       rows.forEach(r=>r.num.removeAttribute('aria-invalid'));
+      relativeDraft=true;
       targets=snap.fans.map(f=>f.target);
     }
+    if (!active() || managed()) relativeDraft=false;
     updateFloors();
     // Only prepare a draft. Receiving telemetry never requests a fan write.
     if (hot() && canChange()) {
@@ -291,13 +296,14 @@
       // RPM can briefly overshoot a confirmed target. Only constrain new
       // edits. A telemetry refresh alone must not create an unsaved change.
       const preserve=active() && !managed() && !fullOnly();
+      const low=editFloors(relativeDraft);
       targets=snap.fans.map((f,i)=>suggestFull?f.max:
-        preserve && targets[i]===f.target?f.target:clamp(targets[i],floors[i],f.max));
+        preserve && targets[i]===f.target?f.target:clamp(targets[i],low[i],f.max));
       if (editing>=0) {
         const num=rows[editing].num;
-        if (suggestFull || floors[editing]===snap.fans[editing].max) {
+        if (suggestFull || low[editing]===snap.fans[editing].max) {
           num.value=targets[editing];num.removeAttribute('aria-invalid');num.blur();
-        } else if (Number(num.value)<floors[editing]) num.setAttribute('aria-invalid','true');
+        } else if (Number(num.value)<low[editing]) num.setAttribute('aria-invalid','true');
       }
     }
     byId('monitor').hidden=!n;
@@ -385,6 +391,7 @@
   on('rescan',()=>send('retry'));
   on('link',()=>{
     prefs.linked=!prefs.linked;
+    relativeDraft=false;
     updateFloors();
     if (editing>=0) rows[editing].num.blur();
     if (prefs.linked) targets=linkUp(targets.map((v,i)=>Math.max(v,floors[i])));

@@ -139,6 +139,30 @@ def exercise(browser, scheme, n):
         assert [j.input_value() for j in numbers.all()]==['2750','5960']
         numbers.last.press('ArrowDown')
         assert [j.input_value() for j in numbers.all()]==['2708','5910']
+        # A shared absolute floor must not turn one 50 RPM keypress into
+        # a jump of hundreds of RPM, including after the next sensor update.
+        for first,second in [(6000,6500),(4737,5111),(4900,7826),(7820,5500)]:
+            applied=[dict(f,target=v,rpm=v) for f,v in zip(fans,(first,second))]
+            active_hot=dict(fans=applied,temp=91,phase='active',eligible='inUse',linked=True,serial=first)
+            show(**active_hot)
+            previous=page.evaluate('sent.length')
+            numbers.first.press('ArrowUp')
+            expected=[min(7826,v+50) for v in (first,second)]
+            show(**active_hot)
+            assert [int(j.input_value()) for j in numbers.all()]==expected
+            assert page.evaluate('sent.length')==previous
+            click('#apply');check(dict(type='apply',rpm=expected,seconds=900))
+        show(fans=split,temp=91,phase='active',eligible='inUse',linked=True,serial=47)
+        numbers.first.press('Shift+ArrowUp')
+        assert [j.input_value() for j in numbers.all()]==['2710','5912']
+        numbers.first.press('ArrowDown')
+        assert [j.input_value() for j in numbers.all()]==['2700','5900']
+        assert el('#apply').is_disabled()
+        numbers.first.fill('3200')
+        assert el('#apply').is_disabled()
+        numbers.first.fill('5000')
+        assert [j.input_value() for j in numbers.all()]==['5000','5960']
+        click('#apply');check(dict(type='apply',rpm=[5000,5960],seconds=900))
     # The guard can raise a fixed target without changing the session serial.
     # Never keep showing a superseded low draft after the machine cools.
     show(fans=fans,phase='active',eligible='inUse',linked=False)
