@@ -1031,6 +1031,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         KzCooling cooling=kz_cooling(_snapshot.hottest,_snapshot.thermal);
         if (cooling!=KZ_NORMAL) for (int i=0;i<_snapshot.count;i++) {
             const KzFan *fan=&_snapshot.fans[i];
+            if (cooling==KZ_RAISE_ONLY && _phase==Active && req.rpm[i]==_goals[i]) continue;
             int floor=MAX(fan->target,fan->rpm);
             if (_phase==Active) floor=MAX(floor,_goals[i]);
             req.rpm[i]=cooling==KZ_FULL_ONLY ? fan->maximum : MIN(fan->maximum,MAX(floor,req.rpm[i]));

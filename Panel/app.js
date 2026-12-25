@@ -120,6 +120,7 @@
       const delta = {ArrowRight:1,ArrowLeft:-1,ArrowUp:1,ArrowDown:-1}[e.key];
       if (!delta || (e.target === num && ['ArrowLeft','ArrowRight'].includes(e.key))) return;
       e.preventDefault();
+      if (delta<0 && targets[i]<=floors[i]) return;
       const v=clamp(targets[i]+(e.shiftKey?10:50)*delta,floors[i],f.max);
       num.value=v;
       num.removeAttribute('aria-invalid');
@@ -162,17 +163,17 @@
   }
   function refreshButtons() {
     const invalid=rows.some(r=>r.num.getAttribute('aria-invalid')==='true');
+    const dirty=snap.fans.some((f,i)=>f.target!==targets[i]);
     if (active() && !managed()) {
-      const dirty=snap.fans.some((f,i)=>f.target!==targets[i]);
       const synced=snap.fans.length>0 && snap.fans.every(f=>
         f.rpm>0 && f.target>0 && Math.abs(f.target-f.rpm)<=Math.max(120,.05*f.target));
       byId('phase').textContent=dirty?'手动调速 · 待应用':synced?'手动调速 · 已达目标':'手动调速 · 等待响应';
     }
     const raising=hot() && canControl() && !locked();
     const maximum=raising && snap.fans.every((f,i)=>targets[i]===f.max);
-    const alreadyFull=maximum && active() && !managed() && snap.fans.every(f=>f.target===f.max);
-    byId('apply').disabled = !canControl() || locked() || invalid || alreadyFull;
-    caption(byId('apply'),alreadyFull?'已设全速':maximum?'全速散热':raising?'应用提速':manualPreview?'应用手动转速':({
+    const applied=raising && active() && !managed() && !dirty;
+    byId('apply').disabled = !canControl() || locked() || invalid || applied;
+    caption(byId('apply'),applied?(maximum?'已设全速':'已应用'):maximum?'全速散热':raising?'应用提速':manualPreview?'应用手动转速':({
       authorizing:'等待授权…', starting:'正在调节…', ending:'正在恢复…', active:'更新转速'
     })[snap.phase] || '应用转速');
     byId('apply').title=active() || snap.phase==='armed'?'保留原定恢复时间':'需要本次调速的管理员授权';
@@ -212,7 +213,7 @@
         r.num.value='';
         return;
       }
-      const low=floors[i],fixed=low===f.max;
+      const low=Math.min(floors[i],targets[i]),fixed=low===f.max;
       r.row.classList.toggle('fixed',fixed);
       r.lower.textContent=fixed?'全速':low;
       r.num.title=fixed?'当前仅可全速散热':'输入 '+low+' 至 '+f.max+' RPM，或用方向键微调';
@@ -232,6 +233,7 @@
   function render(state){
     const wasActive=active(),wasManaged=managed(),wasBoost=!!snap?.boostLeft;
     const wasBusy=locked(),serial=snap?.serial,wasHot=hot() && canChange();
+    const confirmed=wasActive && !wasManaged && snap.fans.every((f,i)=>f.target===targets[i]);
     snap=state;
     if (!snap.smart || wasBoost!==!!snap.boostLeft || snap.serial!==serial || !['active','armed'].includes(snap.phase)) manualPreview=false;
     awaiting=false;
@@ -259,7 +261,8 @@
     }
     // Expiry of a temporary boost changes the mode without a new command.
     // Drop any unconfirmed edit and show the manual targets the guard restored.
-    if(active() && !managed() && (!wasActive || wasManaged || wasBusy || serial!==snap.serial) &&
+    const newGoal=confirmed && snap.fans.some((f,i)=>targets[i]!==f.target);
+    if(active() && !managed() && (!wasActive || wasManaged || wasBusy || newGoal || serial!==snap.serial) &&
        snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
       if (editing>=0) rows[editing]?.num.blur();
       targets=snap.fans.map(f=>f.target);
@@ -268,7 +271,11 @@
     // Only prepare a draft. Receiving telemetry never requests a fan write.
     if (hot() && canChange()) {
       const suggestFull=snap.phase==='auto' && (newLayout || !wasHot || wasActive || wasManaged);
-      targets=snap.fans.map((f,i)=>suggestFull?f.max:clamp(targets[i],floors[i],f.max));
+      // RPM can briefly overshoot a confirmed target. Only constrain new
+      // edits. A telemetry refresh alone must not create an unsaved change.
+      const preserve=active() && !managed() && !fullOnly();
+      targets=snap.fans.map((f,i)=>suggestFull?f.max:
+        preserve && targets[i]===f.target?f.target:clamp(targets[i],floors[i],f.max));
       if (editing>=0) {
         const num=rows[editing].num;
         if (suggestFull || floors[editing]===snap.fans[editing].max) {
@@ -308,9 +315,18 @@
     if(snap.phase==='authorizing') msg='仅本次调速需要 macOS 管理员确认。不会保存密码。';
     if (issue==='hot' && snap.thermal!==3 && snap.eligible!=='hot')
       msg=snap.probeIssue==='hot'?'自检需低于 65 °C 且热状态正常。':'上次调速因系统热压力危急而结束。';
+    if (!msg && active() && snap.thermal===3) msg='热压力危急，正在尝试交还系统控制。';
     if (!msg && snap.alert) msg=snap.alert;
     const hint=!msg && hot() && canControl() && !locked();
-    if (hint) msg=fullOnly()?'当前仅可全速散热或交还系统。':'高温时只可提速，可拖动调节或直接全速。';
+    if (hint) {
+      const atMax=snap.fans.every(f=>f.target>=f.max);
+      const linkedMax=prefs.linked && n>1 && snap.fans.some(f=>Math.max(f.rpm,f.target)>=f.max);
+      if (atMax && active()) msg='已设为全速，可随时恢复自动。';
+      else if (atMax) msg='系统目标已达上限，可保持自动或限时全速。';
+      else if (fullOnly()) msg='当前仅可全速散热或交还系统。';
+      else if (linkedMax) msg='联动已达上限，可取消联动单独提速。';
+      else msg='高温时只可提速，可拖动调节或直接全速。';
+    }
     byId('rescan').hidden=!n || critical || !checkIdle() ||
       !['readOnly','offline','sensor','inUse'].includes(issue);
     byId('notice').hidden=!msg;

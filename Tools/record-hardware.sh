@@ -19,14 +19,14 @@ initial=$("$binary" --diagnose) || {
     echo 'Could not start read-only diagnostics. No sampling was started.' >&2
     exit "$code"
 }
-# "inUse" can mask a heat warning. Check the temperature and system
-# thermal pressure independently during both automatic and manual modes.
+# "inUse" can mask critical pressure. The recorder is passive, so retain
+# valid samples during high-temperature boosts, including three-digit peaks.
 valid_sample() {
-    local pattern="^KazeBar (arm64|x86_64) [|] (ok|inUse) [|] fans $expected [|] peak ([1-9][0-9]?) C [|] thermal [01]$"
+    local pattern="^KazeBar (arm64|x86_64) [|] (ok|inUse) [|] fans $expected [|] peak ([1-9][0-9]{0,2}) C [|] thermal [012]$"
     local line
     while IFS= read -r line; do
         if [[ "$line" =~ $pattern ]]; then
-            [[ "${BASH_REMATCH[3]}" -lt 85 ]]
+            [[ "${BASH_REMATCH[3]}" -le 127 ]]
             return
         fi
     done <<< "$1"
@@ -34,7 +34,7 @@ valid_sample() {
 }
 if [[ "$initial" != *"| ok | fans $expected |"* ]] || ! valid_sample "$initial"; then
     printf '%s\n' "$initial" >&2
-    echo 'Start with the expected number of fans in system automatic mode, under light load.' >&2
+    echo 'Start with the expected number of fans in system automatic mode with valid telemetry.' >&2
     exit 2
 fi
 printf 'Mac %s | macOS %s | arch %s | expected fans %s\n' \
@@ -44,7 +44,7 @@ for ((sample=0; sample<120; sample++)); do
     printf '\n%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
     if ! reading=$("$binary" --diagnose) || ! valid_sample "$reading"; then
         printf '%s\n' "$reading"
-        echo 'Unsafe temperature, missing readings or changed fan count. Stop the test and return to system automatic mode.' >&2
+        echo 'Critical heat pressure, missing readings or changed fan count. Stop the test and return to system automatic mode.' >&2
         exit 1
     fi
     printf '%s\n' "$reading"

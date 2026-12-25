@@ -59,7 +59,8 @@
       if (state.thermal===2 || state.temp>=95)
         check(rpm.every((v,j)=>v===state.fans[j].max),'Full cooling required');
       else if (state.temp>=85)
-        check(rpm.every((v,j)=>v>=Math.max(state.fans[j].rpm,state.fans[j].target)),'Hot downshift');
+        check(rpm.every((v,j)=>v>=Math.max(state.fans[j].rpm,state.fans[j].target) ||
+          (phase==='active' && !smart && v===state.fans[j].target)),'Hot downshift');
       id('apply').click();
       check(window.sent.length===before+1,'Duplicate request');
       applied++;

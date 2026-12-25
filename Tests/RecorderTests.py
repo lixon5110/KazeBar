@@ -52,8 +52,11 @@ exit "$NEXT_CODE"
         assert result.returncode == 0 and result.stdout.count(active) == 120, result.stderr
         assert run(n, active).returncode == 2
         assert run(n, sample(arch, 3-n)).returncode == 2
-        for bad in (sample(arch, n, 'inUse', 85), sample(arch, n, 'inUse', 97),
-                    sample(arch, n, 'inUse', 50, 2), sample(arch, n, 'hot', 90),
+        high = sample(arch, n, 'inUse', 101, 2)
+        result = run(n, sample(arch, n, 'ok', 91, 1), high)
+        assert result.returncode == 0 and result.stdout.count(high) == 120, result.stderr
+        for bad in (sample(arch, n, 'inUse', 128), sample(arch, n, 'inUse', 0),
+                    sample(arch, n, 'inUse', 50, 3), sample(arch, n, 'hot', 90),
                     sample(arch, n, 'sensor', -1), sample(arch, 3-n), 'broken sample'):
             result = run(n, auto, bad)
             assert result.returncode == 1 and bad in result.stdout and 'Stop' in result.stderr
@@ -67,4 +70,4 @@ exit "$NEXT_CODE"
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory(prefix='KazeBarRecords.') as directory:
         check(Path(directory))
-    print('PASS read-only recorder: 240 samples, busy, hot, changed hardware, malformed data and diagnostic failures')
+    print('PASS read-only recorder: 480 samples, 91-101 C boosts, busy, critical, changed hardware, malformed data and diagnostic failures')

@@ -381,6 +381,12 @@ static KzError protect_goal(KzControl *c,int fan,int *goal) {
         *goal=f->maximum;
         return KZ_OK;
     }
+    // A measured overshoot is not a new request. Leave an untouched
+    // independent fan alone when its peer is edited.
+    if (c->active && *goal<=c->goals[fan]) {
+        *goal=c->goals[fan];
+        return KZ_OK;
+    }
     int rpm=speed(&c->bus,fan,'A','c',NULL);
     int demand=speed(&c->bus,fan,'T','g',NULL);
     if (rpm<0 || demand<0) return KZ_SENSOR;
@@ -388,7 +394,6 @@ static KzError protect_goal(KzControl *c,int fan,int *goal) {
     if (*goal<f->target) *goal=f->target;
     if (*goal<rpm) *goal=rpm;
     if (*goal<demand) *goal=demand;
-    if (c->active && *goal<c->goals[fan]) *goal=c->goals[fan];
     if (*goal>f->maximum) *goal=f->maximum;
     return KZ_OK;
 }

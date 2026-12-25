@@ -142,11 +142,33 @@ def exercise(browser, scheme, n):
         assert el('#apply').is_enabled() and el('#apply').inner_text()=='全速散热'
         assert all(numbers.nth(i).is_disabled() and numbers.nth(i).input_value()=='7826' for i in range(n))
         click('#apply');check(dict(type='apply',rpm=[7826]*n,seconds=900))
+    at_max=[dict(f,target=f['max']) for f in fans]
+    show(fans=at_max,temp=91,phase='active',eligible='inUse')
+    assert '已设为全速' in el('#notice').inner_text() and el('#automatic').is_enabled()
+    if n==2:
+        show(fans=[at_max[0],fans[1]],temp=91,linked=True)
+        assert '取消联动' in el('#notice').inner_text()
+        click('#link')
+        show(fans=[at_max[0],fans[1]],temp=91,linked=False)
+        assert numbers.first.is_disabled() and numbers.last.is_enabled()
     show(fans=fans,temp=91,thermal=3,eligible='hot')
     assert el('#apply').is_disabled() and el('[data-preset=maximum]').is_disabled()
     assert '危急' in el('#notice').inner_text()
     show(fans=fans,temp=91,issue='restore')
     assert el('#apply').is_disabled() and '恢复' in el('#notice').inner_text()
+    actual=[6000,6500][:n]
+    before=page.evaluate('sent.length')
+    for delta in [-54,0,32,-3,1,0,11]:
+        report=[dict(f,target=v,rpm=v+delta) for f,v in zip(fans,actual)]
+        show(fans=report,temp=91,phase='active',eligible='inUse',linked=False)
+        assert '已达目标' in el('#phase').inner_text()
+        assert el('#apply').is_disabled()
+        assert [int(numbers.nth(i).input_value()) for i in range(n)]==actual
+    assert before==page.evaluate('sent.length')
+    bars.first.press('ArrowLeft')
+    assert numbers.first.input_value()=='6000'
+    bars.first.press('ArrowRight')
+    click('#apply');check(dict(type='apply',rpm=[6050,6500][:n],seconds=900))
     show(fans=fans,temp=91,phase='active',eligible='inUse')
     click('#closeBtn');check(dict(type='hide'))
     page.keyboard.press('Escape');check(dict(type='hide'))

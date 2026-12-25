@@ -361,6 +361,10 @@ static void high_cooling(void) {
         int writes=m.writes;
         CHECK(kz_set(&c,(int[]){4500,5500},n)==KZ_OK && m.writes==writes);
         CHECK(c.goals[0]==6000 && (n==1 || c.goals[1]==6500));
+        for (int i=0;i<n;i++)
+            put(&m,kz_fan_key(i,'A','c'),real((float)c.goals[i]+32));
+        CHECK(kz_set(&c,(int[]){6050,6500},n)==KZ_OK && m.writes==writes+1);
+        CHECK(c.goals[0]==6050 && (n==1 || c.goals[1]==6500));
         CHECK(kz_set(&c,(int[]){7826,7826},n)==KZ_OK && kz_check(&c,true)==KZ_OK);
         CHECK(c.goals[0]==7826 && (n==1 || c.goals[1]==7826));
         CHECK(kz_restore(&c));

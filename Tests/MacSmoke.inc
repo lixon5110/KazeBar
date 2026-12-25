@@ -215,11 +215,25 @@
             if (!_panel.visible) {
                 if (_outsideClicks || _phase!=Active || _peer!=peer) exit(92);
                 printf("PASS native outside dismissal: %d fans, focus loss, click-away, hidden heartbeat, close button, sheet and authorization exceptions\n",KAZE_TEST_FANS);
+                // Exercise the same 30-second idle cleanup as a long hidden
+                // session. Only the time since hiding is advanced.
+                if (kz_millis()>30000) {
+                    _hideTime=kz_millis()-30000;
+                    [self tick:nil];
+                    if (_panel || _web || _outsideClicks || _peer!=peer || _phase!=Active) exit(95);
+                }
                 [self showPanel:nil];
+                stage=6;
+            }
+            break;
+        case 6:
+            if (_ready && _panel.visible) {
+                if (!_outsideClicks || _peer!=peer || _goals[0]!=6000) exit(96);
+                puts("PASS native panel reopen: active grant and confirmed target retained");
                 _snapshot.hottest=95;
                 [self render];
                 [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
-                stage++;
+                stage=4;
             }
             break;
         case 4:
