@@ -99,10 +99,66 @@ def exercise(browser, scheme, n):
     assert el('#apply').is_disabled() and el('.number').is_disabled() and el('#automatic').is_enabled()
     show(temp=84)
     before=page.evaluate('sent.length')
-    # Replay a 91 C panel, including the old 4500 RPM draft below both fans.
+    # A raw click on a disabled button can blur the field on pointerdown.
+    # Do not allow that blur to enable and submit an old (possibly full) RPM.
+    def start_press():
+        r=el('#apply').bounding_box()
+        page.mouse.move(r['x']+r['width']/2,r['y']+r['height']/2)
+        page.mouse.down()
     fans=[dict(min=2317,max=7826,target=v,rpm=v) for v in (4737,5111)[:n]]
-    show(fans=fans,temp=50)
     numbers=el('#rows .number')
+    for temp in [50,91]:
+        current=dict(fans=fans,temp=temp,linked=False)
+        show(**current)
+        for bad in ['0','','abc','99999']+(['4500'] if temp==91 else []):
+            numbers.last.fill(bad)
+            assert el('#apply').is_disabled() and el('#apply').inner_text()=='请检查转速'
+            start_press()
+            page.mouse.up()
+            show(**current)
+            assert el('#apply').is_disabled() and numbers.last.input_value()==bad
+            assert page.evaluate('sent.length')==before
+            numbers.last.press('Enter')
+            assert el('#apply').is_enabled()
+        show(**current,phase='active',eligible='inUse')
+        numbers.first.fill('0')
+        start_press()
+        page.mouse.up()
+        assert el('#apply').is_disabled() and el('#automatic').is_enabled()
+        assert el('#quit').is_enabled() and page.evaluate('sent.length')==before
+        numbers.first.press('Enter')
+    # The target, session or restore delay can change while a press is held.
+    # Even a now-enabled full-speed action needs a new press.
+    for bad,change in [('0',{'temp':95}),('6000',{'temp':95}),
+                       ('6000',{'serial':48}),('6000',{'duration':300})]:
+        show(fans=fans,temp=91)
+        numbers.first.fill(bad)
+        start_press()
+        show(**{'fans':fans,'temp':91,**change})
+        page.mouse.up()
+        assert page.evaluate('sent.length')==before
+    show(fans=fans,temp=91)
+    numbers.first.fill('6000')
+    el('#apply').focus()
+    page.keyboard.down('Space')
+    show(fans=fans,temp=95)
+    page.keyboard.up('Space')
+    assert page.evaluate('sent.length')==before
+    el('#apply').press('Space')
+    check(dict(type='apply',rpm=[7826]*n,seconds=900))
+    if n==2:
+        # Rounding through the second fan's span used to lose 1 RPM on fan 1.
+        other=[dict(min=1426,max=8532,rpm=8187,target=6039),
+               dict(min=2427,max=8535,rpm=5837,target=3463)]
+        show(fans=other,temp=91)
+        numbers.last.fill('8238')
+        assert numbers.first.input_value()=='8187'
+        click('#apply')
+        check(dict(type='apply',rpm=[8187,8238],seconds=900))
+    show(temp=84)
+    before=page.evaluate('sent.length')
+    # Replay a 91 C panel, including the old 4500 RPM draft below both fans.
+    show(fans=fans,temp=50)
     bars=el('#rows input[type=range]')
     assert all(numbers.nth(i).input_value()=='4500' for i in range(n))
     show(fans=fans,temp=91);fit('main')
@@ -299,7 +355,7 @@ def exercise(browser, scheme, n):
     check(dict(type='history',shown=False))
     assert not errors, errors
     page.close()
-    print('PASS interactions',browser.version,scheme,n,'fan(s): grant switch, profiles, night, bands, rules, simulated targets, events, warnings, shortcuts')
+    print('PASS interactions',browser.version,scheme,n,'fan(s): invalid drafts, held presses, hot boost, grant switch, profiles, night, bands, rules, simulated targets, events, warnings, shortcuts')
 
 
 if __name__=='__main__':

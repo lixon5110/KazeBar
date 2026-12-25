@@ -128,7 +128,16 @@
     };
     bar.addEventListener('keydown',adjust);
     num.addEventListener('keydown',e=>{
-      if(e.key==='Enter'){ e.preventDefault(); num.blur(); return; }
+      if(e.key==='Enter'){
+        e.preventDefault();
+        // Explicitly discard an invalid draft. A passive blur must never
+        // reactivate Apply during the same mouse press.
+        if (num.getAttribute('aria-invalid')==='true') {
+          num.value=targets[i];num.removeAttribute('aria-invalid');
+          refreshButtons();
+        }
+        num.blur();return;
+      }
       adjust(e);
     });
     bar.addEventListener('input',()=>{
@@ -141,13 +150,7 @@
       num.setAttribute('aria-invalid',String(!valid));
       if(valid) setGoal(i,Number(num.value)); else refreshButtons();
     });
-    num.addEventListener('blur',()=>{
-      editing=-1;
-      const invalid=num.getAttribute('aria-invalid')==='true';
-      if (invalid) num.value=targets[i];
-      num.removeAttribute('aria-invalid');
-      if (invalid) refreshButtons();
-    });
+    num.addEventListener('blur',()=>{editing=-1;});
     return {gauge,name,live,pointer,rpm,bar,num,lower,row};
   }
   function setGoal(index,rpm) {
@@ -156,8 +159,14 @@
     rpm=clamp(rpm,floors[index],source.max);
     const fraction=(rpm-source.min)/(source.max-source.min);
     targets[index]=rpm;
+    rows[index].num.removeAttribute('aria-invalid');
     if (prefs.linked) snap.fans.forEach((f,i)=>{
-      if(i!==index) targets[i]=Math.round(f.min+fraction*(f.max-f.min));
+      if(i!==index) {
+        // Mapping a rounded slider value back through a different RPM
+        // span can lose several RPM. Preserve the other fan's own floor.
+        targets[i]=Math.max(floors[i],Math.round(f.min+fraction*(f.max-f.min)));
+        rows[i].num.removeAttribute('aria-invalid');
+      }
     });
     renderFans();refreshButtons();
   }
@@ -173,15 +182,15 @@
     const maximum=raising && snap.fans.every((f,i)=>targets[i]===f.max);
     const applied=raising && active() && !managed() && !dirty;
     byId('apply').disabled = !canControl() || locked() || invalid || applied;
-    caption(byId('apply'),applied?(maximum?'已设全速':'已应用'):maximum?'全速散热':raising?'应用提速':manualPreview?'应用手动转速':({
+    caption(byId('apply'),invalid?'请检查转速':applied?(maximum?'已设全速':'已应用'):maximum?'全速散热':raising?'应用提速':manualPreview?'应用手动转速':({
       authorizing:'等待授权…', starting:'正在调节…', ending:'正在恢复…', active:'更新转速'
     })[snap.phase] || '应用转速');
-    byId('apply').title=active() || snap.phase==='armed'?'保留原定恢复时间':'需要本次调速的管理员授权';
+    byId('apply').title=invalid?'修改红框里的数值，或在输入框按回车还原':active() || snap.phase==='armed'?'保留原定恢复时间':'需要本次调速的管理员授权';
     byId('manualBtn').disabled=locked() || !canChange();
     byId('resume').disabled=locked() || !canChange();
     byId('automatic').disabled = !['active','armed','authorizing','starting'].includes(snap.phase);
     caption(byId('automatic'),['starting','authorizing'].includes(snap.phase)?'取消':'恢复自动');
-    byId('link').disabled = !canControl() || locked();
+    byId('link').disabled = !canControl() || locked() || invalid;
     byId('link').setAttribute('aria-pressed',String(prefs.linked));
     const link=prefs.linked?'#chain':'#separate';
     if (byId('linkIcon').getAttribute('href')!==link) byId('linkIcon').setAttribute('href',link);
@@ -221,7 +230,8 @@
       r.bar.value=targets[i];
       r.bar.style.setProperty('--percent',(fixed?100:(targets[i]-low)/(f.max-low)*100)+'%');
       r.bar.setAttribute('aria-valuetext',targets[i]+' RPM');
-      if(editing!==i) r.num.value=targets[i];
+      if (fixed || !canControl() || locked()) r.num.removeAttribute('aria-invalid');
+      if (editing!==i && r.num.getAttribute('aria-invalid')!=='true') r.num.value=targets[i];
       r.bar.disabled=r.num.disabled=fixed || locked() || !canControl();
     });
   }
@@ -265,6 +275,7 @@
     if(active() && !managed() && (!wasActive || wasManaged || wasBusy || newGoal || serial!==snap.serial) &&
        snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
       if (editing>=0) rows[editing]?.num.blur();
+      rows.forEach(r=>r.num.removeAttribute('aria-invalid'));
       targets=snap.fans.map(f=>f.target);
     }
     updateFloors();
@@ -385,8 +396,34 @@
     prefs.duration=Number(btn.dataset.seconds);savePrefs();
   }));
   on('automatic',()=>send('automatic'));
-  on('apply',()=>{
-    if(!canControl() || locked() || byId('apply').disabled) return;
+  // WebKit can dispatch click after a disabled button gained focus and
+  // became enabled between pointerdown and pointerup. Commit only the same
+  // valid proposal the user pressed, never a replacement from a new sample.
+  const apply=byId('apply');
+  let pressed=null,spaceKey=null;
+  function proposal() {
+    if (page!=='main' || !canControl() || locked() || apply.hidden || apply.disabled ||
+        rows.some((r,i)=>r.num.getAttribute('aria-invalid')==='true' ||
+          !/^\d{1,5}$/.test(r.num.value) || Number(r.num.value)!==targets[i])) return null;
+    return JSON.stringify([snap.serial,snap.phase,snap.preset,!!snap.boostLeft,prefs.duration,targets]);
+  }
+  apply.addEventListener('pointerdown',()=>{ pressed=proposal(); });
+  apply.addEventListener('pointercancel',()=>{ pressed=null; });
+  apply.addEventListener('keydown',e=>{
+    if (e.key!==' ' && e.key!=='Enter') return;
+    if (e.repeat) { e.preventDefault();return; }
+    if (e.key===' ') spaceKey=proposal();
+  });
+  apply.addEventListener('keyup',e=>{
+    if (e.key!==' ') return;
+    if (!spaceKey || spaceKey!==proposal()) e.preventDefault();
+    spaceKey=null;
+  });
+  apply.addEventListener('blur',()=>{ spaceKey=null; });
+  on('apply',e=>{
+    const current=proposal(),start=pressed;
+    pressed=null;
+    if (!current || (e.detail>0 && current!==start)) return;
     awaiting=true; refreshButtons();
     send('apply',{rpm:targets.slice(),seconds:prefs.duration});
   });

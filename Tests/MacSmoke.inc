@@ -181,9 +181,18 @@
                 "if (b.disabled||b.innerText!=='全速散热') return false;"
                 "const fields=[...document.querySelectorAll('#rows .number')];"
                 "if (fields.some(n=>n.disabled||n.value!=='7826')) return false;"
+                "const first=fields[0];first.focus();first.value='0';first.dispatchEvent(new Event('input'));"
+                "if (!b.disabled) return false;first.blur();"
+                "if (!b.disabled||first.value!=='0') return false;"
                 "fields.forEach((n,i)=>{n.value=i?'6500':'6000';n.dispatchEvent(new Event('input'));});"
+                "b.dispatchEvent(new Event('pointerdown'));"
+                "first.value='6100';first.dispatchEvent(new Event('input'));"
+                "b.dispatchEvent(new MouseEvent('click',{detail:1,bubbles:true}));"
+                "if (b.disabled) return false;"
+                "first.value='6000';first.dispatchEvent(new Event('input'));"
                 "b.click();return true})()" completionHandler:^(id result,NSError *err){
                     if (err || ![result boolValue]) exit(87);
+                    printf("PASS native invalid draft: %d fans, blur and changed target during press\n",KAZE_TEST_FANS);
                 }];
             stage++;
             break;
@@ -207,8 +216,25 @@
             if (_lastReply>lastReply) {
                 if (_panel.visible || _peer!=peer || _phase!=Active || _goals[0]!=6000) exit(91);
                 [self showPanel:nil];
+                stage=7;
+            }
+            break;
+        case 7:
+            // Have AppKit deliver an actual application deactivation. This
+            // exercises delegate wiring without posting mouse or key events.
+            if (NSApp.active && _panel.visible) {
+                if (!_outsideClicks || _phase!=Active || _peer!=peer) exit(97);
+                [NSApp deactivate];
+                stage=8;
+            }
+            break;
+        case 8:
+            if (!NSApp.active && !_panel.visible) {
+                if (_outsideClicks || !_hideTime || _phase!=Active || _peer!=peer) exit(98);
+                printf("PASS native AppKit deactivation: %d fans, hidden panel and live session\n",KAZE_TEST_FANS);
+                [self showPanel:nil];
                 [_web evaluateJavaScript:@"document.getElementById('closeBtn').click()" completionHandler:nil];
-                stage++;
+                stage=3;
             }
             break;
         case 3:
