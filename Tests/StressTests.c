@@ -110,8 +110,64 @@ static void mixed_workloads(void) {
     printf("PASS %llu randomized policy + nudge steps on 1,024 synthetic one- and two-fan systems\n",(unsigned long long)count);
 }
 
+static void load_pairs(void) {
+    int cases=0;
+    unsigned gaps[]={0,1,950,3500,3501,7200};
+    for (int gpu=0;gpu<2;gpu++)
+    for (unsigned x=0;x<=101;x++) for (unsigned y=0;y<=101;y++)
+    for (unsigned j=0;j<sizeof(gaps)/sizeof(*gaps);j++) {
+        KzPolicy p={0};
+        KzPlan plan={.flags=KZ_CURVE|KZ_PREDICT,.profile=KZ_BALANCED,.curve=kz_default_curve()};
+        KzSignals s={.sampledAt=10000};
+        uint32_t *v=gpu?&s.gpu:&s.cpu;
+        *v=x==101?KZ_LOAD_UNKNOWN:x;
+        CHECK(kz_signals_valid(s)&&!kz_policy_step(&p,&plan,s,45,10000).percent);
+        *v=y==101?KZ_LOAD_UNKNOWN:y;
+        s.sampledAt=10000+gaps[j];
+        CHECK(kz_signals_valid(s));
+        KzDecision r=kz_policy_step(&p,&plan,s,45,s.sampledAt+100);
+        bool fire=gaps[j]>0&&gaps[j]<=3500&&x!=101&&y!=101&&((y>=65&&y>=x+30)||(y>=80&&x>=80));
+        CHECK(r.percent==(fire?55u:0u)&&r.trigger==(fire?KZ_LOAD:KZ_BASE));
+        cases++;
+    }
+    printf("PASS %d load pairs including duplicates, gaps, exact thresholds, missing channels and actual zero\n",cases);
+}
+
+// Include tiny and highly asymmetric spans to exercise clipping and signed rounding.
+static void wheel_edges(void) {
+    int ranges[]={1,7,32,49,50,51,70,1750,5000,5331,5509,10001,16382};
+    int temperatures[]={44,84,85,91,94,95,127};
+    int cases=0;
+    const size_t spans=sizeof(ranges)/sizeof(*ranges);
+    for (size_t a=0;a<spans;a++) for (size_t b=0;b<spans;b++)
+    for (int pos=0;pos<17;pos++) for (int peer=0;peer<17;peer++)
+    for (size_t k=0;k<sizeof(temperatures)/sizeof(*temperatures);k++)
+    for (int dir=-1;dir<=1;dir+=2) for (int link=0;link<=1;link++)
+    for (int j=0;j<=1;j++) {
+        int range[]={ranges[a],ranges[b]};
+        KzSnapshot s={.hottest=temperatures[k],.count=2,.status=KZ_IN_USE};
+        int32_t before[]={1+range[0]*pos/16,1+range[1]*peer/16},goals[KZ_MAX_FANS]={before[0],before[1]};
+        for(int i=0;i<2;i++)s.fans[i]=(KzFan){.minimum=1,.maximum=1+range[i],.rpm=before[i],.target=before[i]};
+        bool changed=kz_nudge(&s,goals,j,dir,link), moved=false;
+        for(int i=0;i<2;i++) {
+            int delta=(goals[i]-before[i])*dir;
+            CHECK(goals[i]>=1&&goals[i]<=1+range[i]);
+            CHECK(delta>=0&&delta<=(50*range[i]+range[j]-1)/range[j]);
+            bool allowed=(i==j || link) && s.hottest<95 && (dir>0 || s.hottest<85);
+            bool space=dir>0 ? before[i]<1+range[i] : before[i]>1;
+            CHECK((delta!=0)==(allowed && space));
+            moved|=delta!=0;
+        }
+        CHECK(changed==moved);
+        cases++;
+    }
+    printf("PASS %d paired wheel events, 13 RPM spans from 1 to 16382, 17x17 positions, both fans, directions and link states at 7 temperatures\n",cases);
+}
+
 int main(void) {
     night_ranges();
+    load_pairs();
+    wheel_edges();
     mixed_workloads();
     return 0;
 }

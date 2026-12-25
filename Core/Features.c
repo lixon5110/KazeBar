@@ -66,8 +66,10 @@ KzAlert kz_monitor(KzMonitor *m,const KzSnapshot *s,bool managed,uint64_t now) {
 }
 
 static int scaled(int offset,int span,int range) {
-    int rounded=(abs(offset)*span+range/2)/range;
-    return offset<0 ? -rounded : rounded;
+    // Match Math.round on both sides of the minimum. C division truncates
+    // toward zero, so a negative non-integral result needs a floor correction.
+    int shifted=offset*span+range/2;
+    return shifted/range-(shifted%range<0);
 }
 
 bool kz_nudge(const KzSnapshot *s,int32_t goals[KZ_MAX_FANS],int index,int step,bool linked) {

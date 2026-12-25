@@ -169,6 +169,13 @@ static void wheel_direction(void) {
     int32_t goals[KZ_MAX_FANS]={2700,5200};
     CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==2750 && goals[1]==5250);
     CHECK(kz_nudge(&s,goals,1,-1,true) && goals[0]==2700 && goals[1]==5200);
+    // Near the first fan's minimum, the two mapped endpoints straddle
+    // zero at +4.5 and -40.5. A detent is exactly 45 RPM, never 46.
+    s.fans[1].maximum=5900;
+    goals[0]=1205;goals[1]=5200;
+    CHECK(kz_nudge(&s,goals,0,-1,true) && goals[0]==1200 && goals[1]==5155);
+    s.fans[1].maximum=6400;
+    goals[0]=2700;goals[1]=5200;
     s.hottest=91;
     s.fans[1].rpm=5540;
     CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==2750 && goals[1]==5540);

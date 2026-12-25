@@ -53,9 +53,15 @@
       Number.isInteger(f.target) && f.target>=0 && f.target<=16383) &&
     (snap.eligible==='ok' || (active() && snap.eligible==='inUse'));
   const canControl = () => (!managed() || manualPreview) && canChange();
+  function mappedRPM(rpm,source,dest) {
+    // The numerator is an exact integer for every valid fan range. Dividing
+    // first can put a half-RPM tie just below the rounding threshold.
+    return dest.min+Math.round((rpm-source.min)*(dest.max-dest.min)/(source.max-source.min));
+  }
   function linkUp(values) {
-    const ratio=Math.max(...snap.fans.map((f,i)=>(values[i]-f.min)/(f.max-f.min)));
-    return snap.fans.map((f,i)=>Math.max(values[i],Math.round(f.min+ratio*(f.max-f.min))));
+    const ratios=snap.fans.map((f,i)=>(values[i]-f.min)/(f.max-f.min));
+    const lead=ratios.indexOf(Math.max(...ratios));
+    return snap.fans.map((f,i)=>Math.max(values[i],mappedRPM(values[lead],snap.fans[lead],f)));
   }
   function updateFloors() {
     const fans=snap.fans;
@@ -158,18 +164,17 @@
     if(locked() || !canControl()) return;
     const source=snap.fans[index];
     rpm=clamp(rpm,floors[index],source.max);
-    const previous=(targets[index]-source.min)/(source.max-source.min);
-    const fraction=(rpm-source.min)/(source.max-source.min);
+    const previous=targets[index];
     targets[index]=rpm;
     rows[index].num.removeAttribute('aria-invalid');
     if (prefs.linked) snap.fans.forEach((f,i)=>{
       if(i!==index) {
         // Mapping a rounded slider value back through a different RPM
         // span can lose several RPM. Preserve the other fan's own floor.
-        const mapped=Math.round(f.min+fraction*(f.max-f.min));
+        const mapped=mappedRPM(rpm,source,f);
         // Keyboard steps, like the menu wheel, are relative to each fan.
         // A slider drag or a typed value deliberately sets a shared ratio.
-        const offset=relative?targets[i]-Math.round(f.min+previous*(f.max-f.min)):0;
+        const offset=relative?targets[i]-mappedRPM(previous,source,f):0;
         targets[i]=clamp(mapped+offset,floors[i],f.max);
         rows[i].num.removeAttribute('aria-invalid');
       }
@@ -267,12 +272,8 @@
       byId('gauges').className=n>2?'multi many':(n===2?'multi':'');
       rows=snap.fans.map(makeFan);
       targets=snap.fans.map(f=>clamp(Math.round((f.min+(f.max-f.min)*.4)/50)*50,f.min,f.max));
-      if (prefs.linked && n>1 && safeFan(snap.fans[0])) {
-        const a=snap.fans[0];
-        const fraction=(targets[0]-a.min)/(a.max-a.min);
-        for (let i=1;i<n;i++) {
-          const f=snap.fans[i];targets[i]=Math.round(f.min+(f.max-f.min)*fraction);
-        }
+      if (prefs.linked && n>1 && snap.fans.every(safeFan)) {
+        targets=snap.fans.map(f=>mappedRPM(targets[0],snap.fans[0],f));
       }
     }
     // A boost can expire or the guard can escalate an old manual target

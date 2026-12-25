@@ -112,6 +112,18 @@ def exercise(browser, scheme, n):
     fans=[dict(min=2317,max=7826,target=v,rpm=v) for v in (4737,5111)[:n]]
     numbers=el('#rows .number')
     if n==2:
+        # 2815 * 4500 / 5000 is exactly 2533.5 RPM. Dividing first
+        # used to round the second fan down on both WebKit and Chromium.
+        halves=[dict(min=1200,max=6200,rpm=4015,target=4015),dict(min=1200,max=5700,rpm=2400,target=2400)]
+        show(fans=halves)
+        numbers.first.fill('4015')
+        assert numbers.last.input_value()=='3734'
+        show(fans=halves,phase='active',eligible='inUse',linked=False)
+        click('#link')
+        assert numbers.last.input_value()=='3734'
+        show(temp=84)
+        show(fans=halves,temp=91,linked=True)
+        assert el('#rows input[type=range]').last.get_attribute('min')=='3734'
         split=[dict(min=1200,max=6200,rpm=2700,target=2700),dict(min=1400,max=7400,rpm=5900,target=5900)]
         show(fans=split,phase='active',eligible='inUse',linked=False)
         click('#link')
