@@ -10,6 +10,8 @@
 
 static _Atomic uint64_t now;
 static _Atomic int sensor, secondary, stuckFan, pressure;
+// Inject one hot read during a manual edit, then return to the base temperature.
+static _Atomic int heatAt, hotSample;
 static int read_pressure(void *ctx) {
     (void)ctx;
     return atomic_load(&pressure);
@@ -58,6 +60,7 @@ static KzIO read_temperature(void *ctx,uint32_t key,KzValue *value) {
     }
     if (key!=TEMP_KEY) return read_fake(ctx,key,value);
     int temp=atomic_load(&sensor);
+    if (atomic_load(&heatAt)>0 && atomic_fetch_sub(&heatAt,1)==1) temp=atomic_load(&hotSample);
     if (!temp) return KZ_ABSENT;
     *value=real((float)temp);
     return KZ_FOUND;
@@ -90,6 +93,7 @@ static void start_bus(Harness *h, bool arm, int n, bool mirror, bool writable) {
     atomic_store(&now,10000);
     atomic_store(&delayedCount,0); atomic_store(&lateTargets,0); delayed.fd=-1;delayed.bytes=0;
     atomic_store(&sensor,48); atomic_store(&secondary,0);
+    atomic_store(&heatAt,0);
     atomic_store(&stuckFan,-1);
     atomic_store(&reported[0],-1); atomic_store(&reported[1],-1);
     atomic_store(&nearMax,false); atomic_store(&blockRelease,false);
@@ -126,6 +130,9 @@ static KzReply expect(Harness *h,KzState state) {
         CHECK(rc>=0);
         if (rc==1) break;
     }
+    if (r.state!=(uint32_t)state)
+        fprintf(stderr,"expected state %u, received %u (serial=%u, reason=%u)\n",
+                (unsigned)state,r.state,r.serial,r.reason);
     CHECK(r.protocol==KZ_PROTOCOL && r.state==(uint32_t)state);
     return r;
 }
@@ -223,12 +230,13 @@ static void test_curve(void) {
     CHECK(step(&p,true,false,52,300)==30);
     CHECK(step(&p,true,false,78,400)==100);
     CHECK(step(&p,true,false,55,5300)==100);
-    CHECK(step(&p,true,false,55,5400)==88);
-    CHECK(step(&p,true,false,55,10400)==76);
-    CHECK(step(&p,true,false,51,11000)==0);
-    CHECK(step(&p,true,false,52,11100)==0);
-    CHECK(step(&p,false,true,40,11200)==100);
-    CHECK(step(&p,false,true,-1,11300)==0);
+    CHECK(step(&p,true,false,55,5400)==100);
+    CHECK(step(&p,true,false,55,10300)==88);
+    CHECK(step(&p,true,false,55,15300)==76);
+    CHECK(step(&p,true,false,51,16000)==0);
+    CHECK(step(&p,true,false,52,16100)==0);
+    CHECK(step(&p,false,true,40,16200)==100);
+    CHECK(step(&p,false,true,-1,16300)==0);
     KzSnapshot system={.count=2,.fans={
         {.rpm=3600,.minimum=1200,.maximum=6000,.target=3500},
         {.rpm=3000,.minimum=1300,.maximum=6450,.target=4050}
@@ -361,8 +369,17 @@ static void modes(Harness *h, bool arm, int n) {
     cmd.plan.curve=kz_default_curve();
     cmd.plan.flags|=KZ_PREDICT;
     cmd.signals.gpu=92;
+    cmd.signals.sampledAt=clock_millis();
     CHECK(kz_send(h->client,&cmd,sizeof(cmd)));
-    expect(h,KZ_STARTING);expect(h,KZ_STARTING);
+    expect(h,KZ_STARTING);expect(h,KZ_ARMED);
+    cmd.action=KZ_PING;
+    atomic_fetch_add(&now,1200);
+    CHECK(kz_send(h->client,&cmd,sizeof(cmd)));
+    CHECK(!expect(h,KZ_ARMED).decision.percent);
+    atomic_fetch_add(&now,1200);
+    cmd.signals.sampledAt=clock_millis();
+    CHECK(kz_send(h->client,&cmd,sizeof(cmd)));
+    expect(h,KZ_STARTING);
     CHECK(expect(h,KZ_ACTIVE).decision.trigger==KZ_LOAD);
     cmd=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals.app=KZ_SYSTEM};
     atomic_fetch_add(&now,1200);
@@ -503,6 +520,47 @@ static void live_signals(Harness *h,bool arm,int n) {
     end(h,KZ_INVALID);
 }
 
+// The latest signal can arrive after a mode request but before a slow
+// firmware write lets the guard process that request.
+static void pending_signals(Harness *h,bool arm,int n) {
+    for (int launch=0;launch<2;launch++) {
+        start(h,arm,n,true);
+        delayed.fd=h->client;
+        delayed.commands[0]=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.serial=2,
+            .signals.app=launch?KZ_SYSTEM:KZ_MAXIMUM,
+            .plan={.profile=KZ_BALANCED,.curve=kz_default_curve()}};
+        delayed.commands[1]=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_PING,
+            .signals.app=launch?KZ_MAXIMUM:KZ_SYSTEM};
+        delayed.bytes=2*sizeof(KzRequest);
+        atomic_store(&delayedCount,2);
+        apply(h,n);
+        CHECK(expect(h,KZ_STARTING).serial==2);
+        CHECK(expect(h,KZ_STARTING).serial==2);
+        KzReply r=expect(h,launch?KZ_ACTIVE:KZ_ARMED);
+        CHECK(r.serial==2 && r.decision.profile==(launch?KZ_MAXIMUM:KZ_SYSTEM));
+        CHECK(r.goals[0]==(launch?(arm?6100:6000):0));
+        action(h,KZ_STOP);end(h,KZ_OK);
+    }
+}
+
+static void pressure_without_rise(Harness *h,bool arm,int n) {
+    start(h,arm,n,true);
+    KzRequest smart={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.serial=1,
+        .plan={.flags=KZ_CURVE|KZ_PREDICT,.profile=KZ_BALANCED,.curve=kz_default_curve()}};
+    CHECK(!change(h,smart,KZ_ARMED).decision.percent);
+    atomic_store(&pressure,2);
+    policy_ping(h,48,false);
+    expect(h,KZ_STARTING);
+    KzReply r=expect(h,KZ_ACTIVE);
+    CHECK(r.decision.percent==100 && r.goals[0]==(arm?6100:6000));
+    CHECK(r.decision.trigger!=KZ_RISE);
+    atomic_store(&pressure,0);
+    policy_ping(h,48,false);
+    expect(h,KZ_STARTING);
+    CHECK(!expect(h,KZ_ARMED).decision.percent);
+    action(h,KZ_STOP);end(h,KZ_OK);
+}
+
 static void switches(Harness *h,bool arm,int n) {
     KzRequest smart={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=1800,.serial=11,
         .plan={.flags=KZ_CURVE,.profile=KZ_PERFORMANCE,.curve=kz_default_curve()}};
@@ -607,6 +665,64 @@ static void switches(Harness *h,bool arm,int n) {
     action(h,KZ_STOP);end(h,KZ_OK);
 }
 
+// A wheel step or manual command can arrive between the heat transition
+// and the next scheduled check. It cannot reclassify an old low target as
+// one deliberately selected while hot, even if just one scan sees the rise.
+static void heat_during_edit(Harness *h,bool arm,int n) {
+    int peak=arm?6100:6000;
+    KzRequest edit=make_request(n);
+    edit.serial=2;
+    edit.rpm[0]+=50;
+    for (int sample=0;sample<=3;sample++) {
+        start(h,arm,n,true);
+        apply(h,n);
+        atomic_fetch_add(&now,500);
+        if (!sample) atomic_store(&sensor,91);
+        else {
+            atomic_store(&hotSample,85);
+            atomic_store(&heatAt,sample);
+        }
+        KzReply r=change(h,edit,KZ_ACTIVE);
+        CHECK(r.secondsLeft==300 && r.goals[0]==peak && (n==1 || r.goals[1]==peak+1));
+        policy_ping(h,91,false);
+        r=expect(h,KZ_ACTIVE);
+        CHECK(r.secondsLeft==299 && r.goals[0]==peak && (n==1 || r.goals[1]==peak+1));
+        action(h,KZ_STOP);end(h,KZ_OK);
+    }
+    // The machine heated up during authorization for a low, cool draft.
+    start(h,arm,n,true);
+    atomic_store(&sensor,91);
+    KzReply delayedEdit=change(h,edit,KZ_ACTIVE);
+    CHECK(delayedEdit.goals[0]==peak && (n==1 || delayedEdit.goals[1]==peak+1));
+    action(h,KZ_STOP);end(h,KZ_OK);
+
+    // Already hot: an upward edit is still available, but a brief reading
+    // in the full-only band during its preflight takes priority.
+    start(h,arm,n,true);
+    atomic_store(&sensor,91);
+    edit.hotEdit=1;
+    KzReply r=change(h,edit,KZ_ACTIVE);
+    CHECK(r.goals[0]==2550);
+    edit.rpm[0]+=50;
+    r=change(h,edit,KZ_ACTIVE);
+    CHECK(r.goals[0]==2600 && (n==1 || r.goals[1]==4100));
+    atomic_store(&hotSample,95);atomic_store(&heatAt,1);
+    edit.rpm[0]+=50;
+    r=change(h,edit,KZ_ACTIVE);
+    CHECK(r.goals[0]==peak && (n==1 || r.goals[1]==peak+1));
+    action(h,KZ_STOP);end(h,KZ_OK);
+
+    start(h,arm,n,false);
+    apply(h,n);
+    for (int i=0;i<3;i++) {
+        atomic_fetch_add(&now,4000);action(h,KZ_PING);expect(h,KZ_ACTIVE);
+    }
+    atomic_store(&sensor,91);
+    r=change(h,edit,KZ_ACTIVE);
+    CHECK(r.goals[0]==peak && (n==1 || r.goals[1]==peak+1));
+    atomic_fetch_add(&now,3100);action(h,KZ_PING);end(h,KZ_STALLED);
+}
+
 static void hot_sessions(Harness *h,bool arm,int n) {
     int peak=arm?6100:6000;
     KzRequest manual=make_request(n);
@@ -617,6 +733,7 @@ static void hot_sessions(Harness *h,bool arm,int n) {
     // High from the start: keep explicit upward edits and reject decreases.
     start(h,arm,n,true);
     atomic_store(&sensor,91);
+    manual.hotEdit=1;
     manual.rpm[0]=5200;
     manual.rpm[1]=5500;
     KzReply r=change(h,manual,KZ_ACTIVE);
@@ -624,7 +741,9 @@ static void hot_sessions(Harness *h,bool arm,int n) {
     policy_ping(h,94,false);
     r=expect(h,KZ_ACTIVE);
     CHECK(r.goals[0]==5200 && (n==1 || r.goals[1]==5500));
-    r=change(h,make_request(n),KZ_ACTIVE);
+    KzRequest decrease=make_request(n);
+    decrease.hotEdit=1;
+    r=change(h,decrease,KZ_ACTIVE);
     CHECK(r.goals[0]==5200 && (n==1 || r.goals[1]==5500));
     policy_ping(h,95,false);
     expect(h,KZ_STARTING);
@@ -802,6 +921,7 @@ static void rejected_packets(void) {
         {.protocol=KZ_PROTOCOL,.action=KZ_PING,.signals.night=2},
         {.protocol=KZ_PROTOCOL,.action=KZ_APPLY,.seconds=300,.count=0},
         {.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=60},
+        {.protocol=KZ_PROTOCOL,.action=KZ_APPLY,.hotEdit=2,.count=1,.rpm={2500},.seconds=300},
         {.protocol=KZ_PROTOCOL,.action=KZ_TURBO,.seconds=60,.signals.gpu=101},
         {.protocol=KZ_PROTOCOL,.action=KZ_PROBE,.seconds=5},
         {.protocol=KZ_PROTOCOL,.action=KZ_PROBE,.count=1},
@@ -957,6 +1077,12 @@ int main(void) {
     puts("PASS rising demand during initial spin-up: 4 sessions with a fixed stall deadline");
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) live_signals(&h,arm,n);
     puts("PASS live signals: 8 sessions with app changes, cooldown and invalid resume during turbo");
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) heat_during_edit(&h,arm,n);
+    puts("PASS hot edits: 28 sessions, crossing 85/95 during a command, independent goals and fixed stall deadlines");
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) pending_signals(&h,arm,n);
+    puts("PASS queued rules: 8 sessions, app launches and exits while the previous write is pending");
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) pressure_without_rise(&h,arm,n);
+    puts("PASS pressure: 4 sessions, full cooling at serious pressure, no fabricated temperature rise");
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) hot_sessions(&h,arm,n);
     puts("PASS hot sessions: 24 cases, manual, rising temperature, turbo, pressure, passive rules, stalls and recovery");
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) switches(&h,arm,n);

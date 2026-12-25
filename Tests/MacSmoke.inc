@@ -283,6 +283,18 @@
             if (_ready && _panel.visible) {
                 if (!_outsideClicks || _peer!=peer || _goals[0]!=6000) exit(96);
                 puts("PASS native panel reopen: active grant and confirmed target retained");
+                [_prefs setBool:YES forKey:PrefLink];
+                [self wheelStep:1 second:NO];
+                if (_phase!=Starting || !_wanted.hotEdit) exit(101);
+                stage=10;
+            }
+            break;
+        case 10:
+            if (_phase==Active) {
+                if (_peer!=peer || _goals[0]!=6050 || (KAZE_TEST_FANS==2 && _goals[1]!=6550)) exit(102);
+                printf("PASS native linked wheel: %d fans, 91 C, 50 RPM increase from distinct targets\n",KAZE_TEST_FANS);
+                for (int i=0;i<KAZE_TEST_FANS;i++)
+                    _snapshot.fans[i].target=_snapshot.fans[i].rpm=_goals[i];
                 _snapshot.hottest=95;
                 [self render];
                 [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
@@ -622,15 +634,16 @@
                 _metrics=(KzMetrics){.cpu=92,.gpu=87,.power=KzOnAC};
                 _metricsAt=0;
                 qualified=[self currentSignals];
-                if (qualified.app || qualified.cpu || qualified.gpu || qualified.power) exit(68);
+                if (qualified.app || qualified.cpu || qualified.gpu || qualified.power || qualified.sampledAt) exit(68);
                 _metricsAt=kz_millis();
                 qualified=[self currentSignals];
-                if (qualified.cpu!=92 || qualified.gpu!=87) exit(69);
+                if (qualified.cpu!=92 || qualified.gpu!=87 || qualified.sampledAt!=_metricsAt) exit(69);
                 _metrics=(KzMetrics){.cpu=-1,.gpu=-1};
                 if (qualified.app!=KZ_MAXIMUM || !_matchedApp) exit(46);
                 _loadGate.last-=5000;
                 qualified=[self currentSignals];
-                if (qualified.app!=KZ_NONE || _matchedApp) exit(47);
+                if (qualified.app!=KZ_NONE || _matchedApp ||
+                    qualified.cpu!=KZ_LOAD_UNKNOWN || qualified.gpu!=KZ_LOAD_UNKNOWN) exit(47);
                 _loadGate=(KzLoadGate){0};
                 puts("PASS native smart triggers: running app, load gate and stale sample");
 

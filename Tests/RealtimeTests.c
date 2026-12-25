@@ -11,8 +11,8 @@
 #include <time.h>
 #include <unistd.h>
 
-enum Scenario { GRANT, HEARTBEAT_LOST, TURBO, PROBE_OK, PROBE_STUCK, HOT_RISE, COUNT };
-static const char *const labels[COUNT]={"grant","disconnect","turbo","probe","stuck","hot-rise"};
+enum Scenario { GRANT, HEARTBEAT_LOST, TURBO, PROBE_OK, PROBE_STUCK, HOT_RISE, RULE_TAIL, COUNT };
+static const char *const labels[COUNT]={"grant","disconnect","turbo","probe","stuck","hot-rise","app-tail"};
 static KzService service;
 static KzError result;
 
@@ -55,6 +55,7 @@ int main(int argc,char **argv) {
     KzControl c=fake_open(&hw,arm,n);
     hw.mirror=mode!=PROBE_STUCK;
     c.bus.delay=delay;
+    if (mode==RULE_TAIL) put(&hw,TEMP_KEY,real(82));
     if (mode==HOT_RISE) {
         c.bus.read=rising;
         heatStart=millis();
@@ -67,7 +68,10 @@ int main(int argc,char **argv) {
                      .count=(uint32_t)n,.rpm={2300,2700},.seconds=300};
     KzError reason=KZ_EXPIRED;
     uint64_t due=300000;
-    if (mode==HEARTBEAT_LOST) {
+    if (mode==RULE_TAIL) {
+        begin=(KzRequest){.protocol=KZ_PROTOCOL,.action=KZ_ARM,.serial=1,.seconds=300,
+            .signals.app=KZ_MAXIMUM,.plan={.profile=KZ_BALANCED,.cooldown=30,.curve=kz_default_curve()}};
+    } else if (mode==HEARTBEAT_LOST) {
         reason=KZ_DISCONNECTED;
         due=KZ_DEADMAN_MS;
     } else if (mode==TURBO) {
@@ -84,6 +88,8 @@ int main(int argc,char **argv) {
     size_t got=0;
     int packets=0,pings=0,maximum=0,manual=0;
     bool updated=false;
+    uint64_t tail=0,released=0;
+    bool relaunched=false,system=false,finalRun=false;
     while (!finished) {
         uint64_t t=millis();
         CHECK(t-start<due+8000);
@@ -101,6 +107,13 @@ int main(int argc,char **argv) {
         }
         if (!ending && mode!=HEARTBEAT_LOST && t-last>=900) {
             KzRequest ping={.protocol=KZ_PROTOCOL,.action=KZ_PING};
+            if (mode==RULE_TAIL) {
+                // Exit at 82 C, relaunch, then choose an explicit system
+                // rule before relaunching for the end of the grant.
+                uint64_t age=t-start;
+                ping.signals.app=age<5000?KZ_MAXIMUM:age<50000?KZ_NONE:
+                    age<60000?KZ_MAXIMUM:age<90000?KZ_SYSTEM:KZ_MAXIMUM;
+            }
             CHECK(kz_send(sock[0],&ping,sizeof(ping)));
             last=t;
             pings++;
@@ -118,6 +131,19 @@ int main(int argc,char **argv) {
         t=millis();
         if (r.state==KZ_ACTIVE) {
             CHECK(!ending);
+            if (mode==RULE_TAIL) {
+                CHECK(r.decision.percent==100 && r.goals[0]==(arm?6100:6000));
+                if (n==2) CHECK(r.goals[1]==(arm?6101:6001));
+                if (r.decision.delayLeft) {
+                    CHECK(!released && r.decision.trigger==KZ_COOLDOWN && r.decision.delayLeft<=30);
+                    if (!tail) { CHECK(r.decision.delayLeft==30); tail=t; }
+                } else {
+                    CHECK(r.decision.trigger==KZ_APPLICATION);
+                    if (released && !system) relaunched=true;
+                    if (system) finalRun=true;
+                }
+                continue;
+            }
             if (mode!=GRANT && mode!=TURBO && mode!=HOT_RISE) continue;
             if (mode==HOT_RISE && t>start+6000 && r.serial==1)
                 CHECK(r.goals[0]==(arm?6100:6000));
@@ -134,6 +160,17 @@ int main(int argc,char **argv) {
                     updated=true;
                 }
                 manual++;
+            }
+        } else if (r.state==KZ_ARMED && mode==RULE_TAIL) {
+            CHECK(!r.goals[0] && !r.goals[1] && !r.decision.percent && !r.decision.delayLeft);
+            if (!released) {
+                CHECK(tail && t>=tail+31700 && t<tail+35000);
+                released=t;
+            }
+            if (r.decision.profile==KZ_SYSTEM) {
+                CHECK(relaunched);
+                if (!system) CHECK(t>=start+60000 && t<start+66000);
+                system=true;
             }
         } else if (r.state==KZ_ENDING) {
             CHECK(!ending && r.reason==(uint32_t)reason);
@@ -155,6 +192,11 @@ int main(int argc,char **argv) {
     if (mode==GRANT)
         CHECK(updated && maximum>45 && manual>150 && resumed>=boost+59900 && resumed<boost+62000);
     if (mode==TURBO) CHECK(maximum>45);
+    if (mode==RULE_TAIL) {
+        CHECK(tail && released && relaunched && system && finalRun);
+        printf("PASS app-only %s %d fan(s): 82 C full speed, 30 s tail + verified release=%" PRIu64
+               "ms, relaunch and explicit system rule\n",arm?"Apple":"Intel",n,released-tail);
+    }
     if (mode==HOT_RISE) CHECK(updated && maximum>70 && manual>150);
     if (arm) CHECK(!look(&hw,KZ_TEST)->bytes[0]);
     else CHECK(!look(&hw,KZ_MASK)->bytes[1]);

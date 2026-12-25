@@ -4,7 +4,7 @@
 #include <signal.h>
 
 // Fixed-size local messages. No paths, arbitrary SMC keys or shell commands.
-#define KZ_PROTOCOL 0x4b5a0005u
+#define KZ_PROTOCOL 0x4b5a0006u
 #define KZ_DEADMAN_MS 6000
 #define KZ_SETTLE_MS 15000
 #define KZ_PROBE_SECONDS 15
@@ -14,6 +14,7 @@ typedef enum { KZ_STARTING = 1, KZ_ACTIVE, KZ_ENDING, KZ_ENDED, KZ_ARMED, KZ_REA
 
 typedef struct {
     uint32_t protocol, action, count, seconds, serial;
+    uint32_t hotEdit; // The user saw the high-temperature limits before applying.
     int32_t rpm[KZ_MAX_FANS];
     KzPlan plan;
     KzSignals signals;

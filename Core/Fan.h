@@ -93,6 +93,9 @@ KzError kz_scan(const KzBus *bus, KzSnapshot *snapshot);
 KzError kz_preflight(KzControl *control);
 KzError kz_validate(const KzSnapshot *snapshot, const int *rpm, int count);
 KzError kz_set(KzControl *control, const int *rpm, int count);
+// A command may be delayed by authorization or arrive between two checks.
+KzError kz_set_manual(KzControl *control, const int *rpm, int count,
+                      KzCooling observed, bool allowHotEdit);
 KzError kz_start_probe(KzControl *control);
 KzError kz_check_sample(KzControl *control, bool checkActual, KzSnapshot *sample);
 KzError kz_check(KzControl *control, bool checkActual);

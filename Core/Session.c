@@ -5,7 +5,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
-_Static_assert(sizeof(KzRequest) == 204 && sizeof(KzReply) == 252, "unexpected local protocol ABI");
+_Static_assert(sizeof(KzRequest) == 224 && sizeof(KzReply) == 252, "unexpected local protocol ABI");
 
 bool kz_turbo_duration_ok(uint32_t sec) { return sec==60 || sec==180 || sec==300; }
 bool kz_duration_ok(uint32_t sec) { return sec == 300 || sec == 900 || sec == 1800; }
@@ -86,7 +86,10 @@ static int receive(Link *l,bool *consumed) {
     switch (l->command.action) {
         case KZ_PING:
             if (!kz_signals_valid(l->command.signals)) return halt(l,KZ_INVALID);
-            if (l->armed) l->signals=l->command.signals;
+            // A ping following a queued switch already describes the new
+            // mode. Do not discard it or apply it to the previous plan.
+            if (l->pending) l->queued.signals=l->command.signals;
+            else if (l->armed) l->signals=l->command.signals;
             return 0;
         case KZ_ARM:
             if (l->probing || !kz_duration_ok(l->command.seconds) ||
@@ -107,7 +110,7 @@ static int receive(Link *l,bool *consumed) {
             if (l->expires || l->command.seconds || l->command.count) return halt(l,KZ_INVALID);
             return 1;
         case KZ_APPLY:
-            if (l->probing || !kz_duration_ok(l->command.seconds) ||
+            if (l->probing || l->command.hotEdit>1 || !kz_duration_ok(l->command.seconds) ||
                 !l->command.count || l->command.count>KZ_MAX_FANS) return halt(l,KZ_INVALID);
             return 1;
         default:
@@ -169,12 +172,9 @@ static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, u
     if (!control->active) sample=control->initial;
     // A temporary override changes only the output. Keep tracking the
     // underlying load, app exits and cooldown on the original timeline.
-    // Serious system pressure may come from a component outside our
-    // sampled channels. Ask any enabled curve for full cooling as well.
-    int temp=sample.hottest;
-    if (sample.thermal==2 && temp<KZ_RAISE_C) temp=KZ_RAISE_C;
     KzDecision base=link->armed ?
-        kz_policy_step(policy,&link->plan,link->signals,temp,now) : (KzDecision){0};
+        kz_policy_thermal(policy,&link->plan,link->signals,sample.hottest,sample.thermal==2,now) :
+        (KzDecision){0};
     link->decision=link->boostEnd ? (KzDecision){.profile=KZ_MAXIMUM,.percent=100} : base;
     int percent=(int)link->decision.percent;
     if (!percent) {
@@ -268,14 +268,19 @@ static void select_mode(Link *l,KzRequest req,KzPolicy *policy,uint64_t now) {
 static KzError apply_manual(Link *l,KzControl *c,uint64_t *settle,uint64_t *lastApply) {
     uint64_t now=l->svc.clockMillis();
     bool rearm=!c->active;
+    KzCooling observed=KZ_NORMAL;
+    bool allowHotEdit=l->base.hotEdit;
     if (c->active) {
         if (*lastApply && now-*lastApply<300 &&
             !pause_control(l,(unsigned)(300-(now-*lastApply)),false)) return KZ_CANCELLED;
-        KzError previous=kz_check(c,true);
+        KzSnapshot sample;
+        KzError previous=kz_check_sample(c,true,&sample);
         rearm=previous==KZ_OK;
         if (previous && (previous!=KZ_STALLED || l->svc.clockMillis()>=*settle)) return previous;
+        observed=kz_cooling(sample.hottest,sample.thermal);
+        allowHotEdit=allowHotEdit && l->hotManual && observed!=KZ_NORMAL;
     }
-    KzError reason=kz_set(c,l->base.rpm,(int)l->base.count);
+    KzError reason=kz_set_manual(c,l->base.rpm,(int)l->base.count,observed,allowHotEdit);
     if (!reason) {
         l->hotManual=c->cooling!=KZ_NORMAL;
         memcpy(l->base.rpm,c->goals,sizeof(l->base.rpm));
@@ -349,7 +354,7 @@ KzError kz_serve(KzService service) {
                 KzError reason=apply_manual(&link,&c,&settle,&lastApply);
                 if (link.stopping) break;
                 if (reason) { halt(&link,reason); break; }
-            }
+            } else link.hotManual=false;
             nextCheck=0;
         }
         if (!alive(&link)) break;

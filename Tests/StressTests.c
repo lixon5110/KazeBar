@@ -59,7 +59,7 @@ static void mixed_workloads(void) {
             now+=500+draw(1500);
             temp+=(int)draw(9)-4;
             if (temp>106 || temp<30) temp=31+draw(75);
-            KzSignals s={.cpu=draw(101),.gpu=draw(101),.app=0,.power=0,.night=draw(2)};
+            KzSignals s={.sampledAt=now,.cpu=draw(101),.gpu=draw(101),.app=0,.power=0,.night=draw(2)};
             if (draw(2)) s.power=draw(2)?KZ_PERFORMANCE:KZ_ECO;
             if (draw(4)==0) s.app=draw(5)?(KZ_BALANCED+draw(3)):KZ_SYSTEM;
             CHECK(kz_signals_valid(s));
@@ -85,12 +85,25 @@ static void mixed_workloads(void) {
             int index=draw(sys.count); bool linked=draw(2);
             int prior[2]={targets[0],targets[1]};
             int step=draw(2)?1:-1;
+            sys.hottest=temp;
+            sys.thermal=j%97==0?2:0;
+            KzCooling heat=kz_cooling(temp,sys.thermal);
             bool changed=kz_nudge(&sys,targets,index,step,linked);
+            if (heat==KZ_FULL_ONLY || (heat==KZ_RAISE_ONLY && step<0)) CHECK(!changed);
+            bool moved=false;
+            int scale=sys.fans[index].maximum-sys.fans[index].minimum;
             for(int i=0;i<sys.count;i++) {
                 CHECK(targets[i]>=sys.fans[i].minimum && targets[i]<=sys.fans[i].maximum);
                 if (!changed || (i!=index && !linked)) CHECK(prior[i]==targets[i]);
-                if (changed && i==index) CHECK((targets[i]-prior[i])*step>0 && abs(targets[i]-prior[i])<=50);
+                int delta=(targets[i]-prior[i])*step;
+                CHECK(delta>=0);
+                moved|=delta!=0;
+                const KzFan *f=&sys.fans[i];
+                if (heat==KZ_NORMAL)
+                    CHECK(delta<=(50*(f->maximum-f->minimum)+scale-1)/scale);
+                if (delta && heat==KZ_RAISE_ONLY) CHECK(targets[i]>=f->target && targets[i]>=f->rpm);
             }
+            CHECK(changed==moved);
             count++;
         }
     }

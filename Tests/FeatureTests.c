@@ -127,19 +127,23 @@ static void monitoring(void) {
     CHECK(!kz_monitor(&m,&s,false,16000).symptom);
     int32_t goals[KZ_MAX_FANS]={2700,5200};
     CHECK(kz_nudge(&s,goals,1,1,false) && goals[0]==2700 && goals[1]==5250);
-    CHECK(kz_nudge(&s,goals,0,-1,true) && goals[0]==2650 && goals[1]==2850);
+    CHECK(kz_nudge(&s,goals,0,-1,true) && goals[0]==2650 && goals[1]==5200);
     s.hottest=91;
     goals[1]=5600;
     CHECK(!kz_nudge(&s,goals,1,-1,false) && goals[1]==5600);
-    CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==2700 && goals[1]==5600);
+    CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==2700 && goals[1]==5650);
     s.thermal=2;
     CHECK(!kz_nudge(&s,goals,0,1,true));
     s.thermal=0;s.hottest=95;
     CHECK(!kz_nudge(&s,goals,1,1,false));
     s.hottest=60;goals[0]=2650;
     s.fans[1].maximum=7400;
+    goals[1]=3140;
     CHECK(kz_nudge(&s,goals,0,1,true) && goals[1]==3200);
     goals[0]=6190;
+    CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==6200 && goals[1]==3260);
+    CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==6200 && goals[1]==3320);
+    goals[1]=7380;
     CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==6200 && goals[1]==7400);
     CHECK(!kz_nudge(&s,goals,0,1,true) && !kz_nudge(&s,goals,2,-1,false));
     CHECK(!kz_nudge(&s,goals,0,0,true));
@@ -158,7 +162,35 @@ static void monitoring(void) {
     for (int i=0;i<20;i++) CHECK(!kz_monitor(&m,&s,true,i*1000).symptom);
 }
 
+static void wheel_direction(void) {
+    KzSnapshot s={.count=2,.hottest=60,.fans={
+        {.minimum=1200,.maximum=6200,.target=2700,.rpm=2700},
+        {.minimum=1400,.maximum=6400,.target=5200,.rpm=5200}}};
+    int32_t goals[KZ_MAX_FANS]={2700,5200};
+    CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==2750 && goals[1]==5250);
+    CHECK(kz_nudge(&s,goals,1,-1,true) && goals[0]==2700 && goals[1]==5200);
+    s.hottest=91;
+    s.fans[1].rpm=5540;
+    CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==2750 && goals[1]==5540);
+    CHECK(!kz_nudge(&s,goals,1,-1,true) && goals[0]==2750 && goals[1]==5540);
+    s.hottest=-1;
+    CHECK(!kz_nudge(&s,goals,1,1,true));
+    s.hottest=63;s.thermal=-1;
+    CHECK(!kz_nudge(&s,goals,1,1,true));
+    s.thermal=0;
+    s.fans[1].maximum=6731;
+    goals[0]=1200;goals[1]=1400;
+    for (int i=1;i<=100;i++) {
+        CHECK(kz_nudge(&s,goals,0,1,true));
+        CHECK(goals[0]==1200+50*i && goals[1]==1400+(i*5331+50)/100);
+    }
+    for (int i=99;i>=0;i--) {
+        CHECK(kz_nudge(&s,goals,0,-1,true));
+        CHECK(goals[0]==1200+50*i && goals[1]==1400+(i*5331+50)/100);
+    }
+}
+
 int main(void) {
-    gate(); acoustics(); monitoring(); bad_telemetry();
+    gate(); acoustics(); monitoring(); bad_telemetry(); wheel_direction();
     puts("PASS features: sustained load, night, separate safe bands, idle stop, unequal targets, linked wheel");
 }

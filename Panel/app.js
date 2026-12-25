@@ -53,15 +53,16 @@
       Number.isInteger(f.target) && f.target>=0 && f.target<=16383) &&
     (snap.eligible==='ok' || (active() && snap.eligible==='inUse'));
   const canControl = () => (!managed() || manualPreview) && canChange();
+  function linkUp(values) {
+    const ratio=Math.max(...snap.fans.map((f,i)=>(values[i]-f.min)/(f.max-f.min)));
+    return snap.fans.map((f,i)=>Math.max(values[i],Math.round(f.min+ratio*(f.max-f.min))));
+  }
   function updateFloors() {
     const fans=snap.fans;
     floors=fans.map(f=>f.min);
     if (!hot() || !canChange()) return;
     floors=fans.map(f=>fullOnly()?f.max:clamp(Math.max(f.rpm,f.target),f.min,f.max));
-    if (prefs.linked && fans.length>1) {
-      const ratio=Math.max(...fans.map((f,i)=>(floors[i]-f.min)/(f.max-f.min)));
-      floors=fans.map(f=>Math.round(f.min+ratio*(f.max-f.min)));
-    }
+    if (prefs.linked && fans.length>1) floors=linkUp(floors);
   }
   const svgNS = 'http://www.w3.org/2000/svg';
   function shape(parent, tag, attrs) {
@@ -124,7 +125,7 @@
       const v=clamp(targets[i]+(e.shiftKey?10:50)*delta,floors[i],f.max);
       num.value=v;
       num.removeAttribute('aria-invalid');
-      setGoal(i,v);
+      setGoal(i,v,true);
     };
     bar.addEventListener('keydown',adjust);
     num.addEventListener('keydown',e=>{
@@ -153,10 +154,11 @@
     num.addEventListener('blur',()=>{editing=-1;});
     return {gauge,name,live,pointer,rpm,bar,num,lower,row};
   }
-  function setGoal(index,rpm) {
+  function setGoal(index,rpm,relative=false) {
     if(locked() || !canControl()) return;
     const source=snap.fans[index];
     rpm=clamp(rpm,floors[index],source.max);
+    const previous=(targets[index]-source.min)/(source.max-source.min);
     const fraction=(rpm-source.min)/(source.max-source.min);
     targets[index]=rpm;
     rows[index].num.removeAttribute('aria-invalid');
@@ -164,7 +166,11 @@
       if(i!==index) {
         // Mapping a rounded slider value back through a different RPM
         // span can lose several RPM. Preserve the other fan's own floor.
-        targets[i]=Math.max(floors[i],Math.round(f.min+fraction*(f.max-f.min)));
+        const mapped=Math.round(f.min+fraction*(f.max-f.min));
+        // Keyboard steps, like the menu wheel, are relative to each fan.
+        // A slider drag or a typed value deliberately sets a shared ratio.
+        const offset=relative?targets[i]-Math.round(f.min+previous*(f.max-f.min)):0;
+        targets[i]=clamp(mapped+offset,floors[i],f.max);
         rows[i].num.removeAttribute('aria-invalid');
       }
     });
@@ -195,7 +201,7 @@
     const link=prefs.linked?'#chain':'#separate';
     if (byId('linkIcon').getAttribute('href')!==link) byId('linkIcon').setAttribute('href',link);
     caption(byId('linkText'),prefs.linked?'已联动':'独立调节');
-    byId('link').title=prefs.linked?'按各自范围的相同比例调节，点击取消联动':'点击联动所有风扇';
+    byId('link').title=prefs.linked?'按各自范围的相同比例调节，点击取消联动':'按较高的转速比例联动，点击应用后更新转速';
     const running=active() || managed();
     byId('quit').title=running?'恢复自动并退出 (⌘Q)':'退出 KazeBar (⌘Q)';
     caption(byId('quit').querySelector('span'),running?'恢复并退出':'退出');
@@ -243,7 +249,7 @@
   function render(state){
     const wasActive=active(),wasManaged=managed(),wasBoost=!!snap?.boostLeft;
     const wasBusy=locked(),serial=snap?.serial,wasHot=hot() && canChange();
-    const confirmed=wasActive && !wasManaged && snap.fans.every((f,i)=>f.target===targets[i]);
+    const newGoal=wasActive && !wasManaged && state.fans.some((f,i)=>f.target!==snap.fans[i]?.target);
     snap=state;
     if (!snap.smart || wasBoost!==!!snap.boostLeft || snap.serial!==serial || !['active','armed'].includes(snap.phase)) manualPreview=false;
     awaiting=false;
@@ -269,10 +275,9 @@
         }
       }
     }
-    // Expiry of a temporary boost changes the mode without a new command.
-    // Drop any unconfirmed edit and show the manual targets the guard restored.
-    const newGoal=confirmed && snap.fans.some((f,i)=>targets[i]!==f.target);
-    if(active() && !managed() && (!wasActive || wasManaged || wasBusy || newGoal || serial!==snap.serial) &&
+    // A boost can expire or the guard can escalate an old manual target
+    // without a new serial. A stale draft must not undo that change.
+    if(active() && !managed() && (newLayout || !wasActive || wasManaged || wasBusy || newGoal || serial!==snap.serial) &&
        snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
       if (editing>=0) rows[editing]?.num.blur();
       rows.forEach(r=>r.num.removeAttribute('aria-invalid'));
@@ -354,10 +359,7 @@
     if (locked() || !canChange()) return;
     manualPreview=true;
     targets=snap.fans.map(f=>clamp(Math.max(f.target,f.rpm),f.min,f.max));
-    if (prefs.linked) {
-      const ratio=Math.max(...snap.fans.map((f,i)=>(targets[i]-f.min)/(f.max-f.min)));
-      targets=snap.fans.map(f=>Math.round(f.min+ratio*(f.max-f.min)));
-    }
+    if (prefs.linked) targets=linkUp(targets);
     render(snap);
   });
   on('manualCancel',()=>{manualPreview=false;render(snap);});
@@ -383,8 +385,9 @@
   on('link',()=>{
     prefs.linked=!prefs.linked;
     updateFloors();
-    if(prefs.linked) setGoal(0,targets[0]);
-    else renderFans();
+    if (editing>=0) rows[editing].num.blur();
+    if (prefs.linked) targets=linkUp(targets.map((v,i)=>Math.max(v,floors[i])));
+    renderFans();
     savePrefs();
   });
   for (const id of ['visible','showRPM','showTemp','showIcon']) byId(id).addEventListener('change',e=>{

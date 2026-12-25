@@ -1,9 +1,10 @@
 #include "Features.h"
+#include "Policy.h"
 #include <stdlib.h>
 
 bool kz_load_step(KzLoadGate *g, int cpu, int gpu, uint64_t now) {
     int load=cpu>gpu?cpu:gpu;
-    if (load<0 || load>100 || (g->ready && (now<g->last || now-g->last>3500))) {
+    if (load<0 || load>100 || (g->ready && (now<g->last || now-g->last>KZ_LOAD_GAP_MS))) {
         *g=(KzLoadGate){0};
         if (load<0 || load>100) return false;
     }
@@ -64,29 +65,38 @@ KzAlert kz_monitor(KzMonitor *m,const KzSnapshot *s,bool managed,uint64_t now) {
     return now-m->since>=(managed?8000u:15000u) ? current : (KzAlert){0};
 }
 
+static int scaled(int offset,int span,int range) {
+    int rounded=(abs(offset)*span+range/2)/range;
+    return offset<0 ? -rounded : rounded;
+}
+
 bool kz_nudge(const KzSnapshot *s,int32_t goals[KZ_MAX_FANS],int index,int step,bool linked) {
-    if (index<0 || index>=s->count || (step!=-1 && step!=1) ||
+    if (!s || index<0 || index>=s->count || (step!=-1 && step!=1) ||
+        s->hottest<=0 || s->hottest>KZ_MAX_TEMP_C || s->thermal<0 ||
         kz_validate(s,goals,s->count)!=KZ_OK) return false;
     KzCooling cooling=kz_cooling(s->hottest,s->thermal);
     if (cooling==KZ_FULL_ONLY || (cooling==KZ_RAISE_ONLY && step<0)) return false;
     const KzFan *f=&s->fans[index];
     int range=f->maximum-f->minimum;
-    if (range<=0) return false;
-    int value=goals[index]+50*step;
-    if (value<f->minimum) value=f->minimum;
-    if (value>f->maximum) value=f->maximum;
-    if (value==goals[index]) return false;
+    const int origin=goals[index]-f->minimum;
+    bool changed=false;
     for (int i=0;i<s->count;i++) {
         if (!linked && i!=index) continue;
         const KzFan *other=&s->fans[i];
-        int rpm=other->minimum+((value-f->minimum)*(other->maximum-other->minimum)+range/2)/range;
+        int span=other->maximum-other->minimum;
+        // Scale the movement, not the absolute goal. Fans can start at
+        // different ratios. Subtract rounded endpoints to avoid drift.
+        int delta=scaled(origin+step*50,span,range)-scaled(origin,span,range);
+        int rpm=goals[i]+(delta?delta:step);
+        if (rpm<other->minimum) rpm=other->minimum;
+        if (rpm>other->maximum) rpm=other->maximum;
         if (cooling==KZ_RAISE_ONLY) {
-            if (rpm<goals[i]) rpm=goals[i];
             if (rpm<other->target) rpm=other->target;
             if (rpm<other->rpm) rpm=other->rpm;
             if (rpm>other->maximum) rpm=other->maximum;
         }
+        if (rpm!=goals[i]) changed=true;
         goals[i]=rpm;
     }
-    return true;
+    return changed;
 }

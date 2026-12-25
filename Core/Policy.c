@@ -31,7 +31,8 @@ bool kz_plan_valid(const KzPlan *p) {
 bool kz_signals_valid(KzSignals s) {
     return s.app<=KZ_MAXIMUM && s.app!=KZ_ECO &&
         (!s.power || s.power==KZ_ECO || s.power==KZ_PERFORMANCE) &&
-        s.cpu<=100 && s.gpu<=100 && s.night<=1;
+        (s.cpu<=100 || s.cpu==KZ_LOAD_UNKNOWN) &&
+        (s.gpu<=100 || s.gpu==KZ_LOAD_UNKNOWN) && s.night<=1;
 }
 
 int kz_curve_value(const KzCurve *c, int temp) {
@@ -46,7 +47,24 @@ int kz_curve_value(const KzCurve *c, int temp) {
 }
 
 static bool high(uint32_t current, uint32_t previous) {
+    if (current>100 || previous>100) return false;
     return (current>=65 && current>=previous+30) || (current>=80 && previous>=80);
+}
+
+// Heartbeats and firmware polling run on different schedules. Replaying a
+// reading cannot turn one sample into sustained load or renew a boost.
+static bool rising_load(KzPolicy *p,KzSignals s,uint64_t now) {
+    if (!s.sampledAt || s.sampledAt>now || now-s.sampledAt>KZ_LOAD_GAP_MS) {
+        p->loadAt=0;
+        return false;
+    }
+    if (s.sampledAt<=p->loadAt) return false;
+    bool rising=p->loadAt && s.sampledAt-p->loadAt<=KZ_LOAD_GAP_MS &&
+        (high(s.cpu,p->previousCPU) || high(s.gpu,p->previousGPU));
+    p->loadAt=s.sampledAt;
+    p->previousCPU=s.cpu;
+    p->previousGPU=s.gpu;
+    return rising;
 }
 
 static void trend(KzPolicy *p, KzSignals s, int temp, uint64_t now) {
@@ -55,19 +73,43 @@ static void trend(KzPolicy *p, KzSignals s, int temp, uint64_t now) {
         if (p->recent[i].temp>0 && now-p->recent[i].time<=10000 &&
             temp-p->recent[i].temp>=10) rise=true;
     }
-    if (rise || high(s.cpu,p->previousCPU) || high(s.gpu,p->previousGPU)) {
+    bool load=rising_load(p,s,now);
+    if (rise || load) {
         p->boostEnd=now+12000;
         p->lastBoost=rise?KZ_RISE:KZ_LOAD;
     }
-    p->previousCPU=s.cpu;
-    p->previousGPU=s.gpu;
     p->recent[p->index].time=now;
     p->recent[p->index].temp=temp;
     p->index=(p->index+1)%11;
 }
 
-KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
-                          int temp, uint64_t now) {
+// Only lower to a level that was safe throughout the observation period.
+// Keep separate windows so jitter around eight points cannot prevent a
+// small drop forever, and a late cold sample cannot force a large one.
+static int sustained(KzDrop *drop,int desired,uint64_t now,unsigned interval) {
+    if (!desired) { *drop=(KzDrop){0}; return 0; }
+    if (!drop->peak || now<drop->since) *drop=(KzDrop){now,desired};
+    if (desired>drop->peak) drop->peak=desired;
+    return now-drop->since>=interval ? drop->peak : 0;
+}
+
+static void follow_demand(KzPolicy *p,int desired,uint64_t now) {
+    if (!desired || desired>=p->percent) {
+        p->percent=desired;
+        p->lower=p->deep=(KzDrop){0};
+        return;
+    }
+    int slow=sustained(&p->lower,desired,now,12000);
+    int fast=sustained(&p->deep,p->percent-desired>=8?desired:0,now,5000);
+    int target=fast?fast:slow;
+    if (!target) return;
+    p->percent-=p->percent-target>12 ? 12 : p->percent-target;
+    p->lower=(KzDrop){now,desired<p->percent?desired:0};
+    p->deep=(KzDrop){now,p->percent-desired>=8?desired:0};
+}
+
+KzDecision kz_policy_thermal(KzPolicy *p, const KzPlan *plan, KzSignals s,
+                             int temp, bool serious, uint64_t now) {
     KzDecision out={0};
     if (temp<=0 || temp>KZ_MAX_TEMP_C) {
         *p=(KzPolicy){0};
@@ -82,7 +124,7 @@ KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
         *p=(KzPolicy){0};
         return out;
     }
-    if (s.app || temp<=45) {
+    if (s.app || (temp<=45 && !serious)) {
         p->delayEnd=0;
     } else if (p->previousApp && plan->cooldown && p->percent>0) {
         p->delayEnd=now+(uint64_t)plan->cooldown*1000;
@@ -91,9 +133,11 @@ KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
     p->previousApp=s.app;
     int desired=0;
     bool curve=(plan->flags & KZ_CURVE) || s.app || s.night || s.power;
+    bool cooling=plan->cooldown && now<p->delayEnd;
+    if (cooling && !curve) out.trigger=KZ_COOLDOWN;
     const KzCurve *c=&plan->curve;
     int effective=temp+(out.profile==KZ_PERFORMANCE ? 7 : out.profile==KZ_ECO ? -4 : 0);
-    p->warm=curve && (effective>=c->temperature[0] || (p->warm && effective>c->temperature[0]-4));
+    p->warm=(curve || cooling) && (effective>=c->temperature[0] || (p->warm && effective>c->temperature[0]-4));
     if (p->warm) desired=temp>=80 ? 100 : kz_curve_value(c,effective);
     if (plan->flags & KZ_PREDICT) {
         trend(p,s,temp,now);
@@ -109,7 +153,7 @@ KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
         desired=100;
         out.trigger=KZ_APPLICATION;
     }
-    if (now<p->delayEnd && plan->cooldown) {
+    if (cooling) {
         // Taper the previous demand to half while retaining any hotter curve.
         out.delayLeft=(uint32_t)((p->delayEnd-now+999)/1000);
         int tail=p->delayPercent*(int)(plan->cooldown+out.delayLeft)/(2*(int)plan->cooldown);
@@ -118,14 +162,10 @@ KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
             out.trigger=KZ_COOLDOWN;
         }
     }
-    if (desired && temp>=KZ_RAISE_C) desired=100;
-    if (!desired || desired>p->percent) {
-        p->percent=desired;
-        p->loweredAt=now;
-    } else if (p->percent-desired>=8 && now-p->loweredAt>=5000) {
-        p->percent-=p->percent-desired>12 ? 12 : p->percent-desired;
-        p->loweredAt=now;
-    }
+    // Serious pressure can originate outside the visible temperature
+    // channels. Never feed a fabricated temperature into the trend history.
+    if (serious && (curve || cooling)) desired=100;
+    follow_demand(p,desired,now);
     out.percent=(uint32_t)p->percent;
     return out;
 }

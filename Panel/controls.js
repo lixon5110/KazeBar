@@ -72,7 +72,7 @@
     return (profileLabels[snap.effective] || '智能')+'调速';
   }
   function policyStatus(){
-    if (active() && hot() && snap.boostLeft && snap.resumeManual)
+    if (active() && hot() && snap.boostLeft && snap.sessionLeft>snap.boostLeft && snap.resumeManual)
       return '极速结束时若仍处于高温，将维持全速。';
     if (active() && hot() && !turbo() && snap.percent===100)
       return '正在按每只风扇的最高转速散热。';

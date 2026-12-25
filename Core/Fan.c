@@ -511,10 +511,13 @@ static KzError commit_goals(KzControl *c,const int *rpm,int n,KzError err) {
     return err;
 }
 
-KzError kz_set(KzControl *c,const int *rpm,int n) {
+static KzError set_goals(KzControl *c,const int *rpm,int n,KzCooling observed,bool allowHotEdit) {
     if (!c->active && kz_claimed(c)) return KZ_RESTORE;
-    c->cooling=KZ_NORMAL;
+    // Keep the strictest heat constraint from the response check and
+    // preflight. A cool draft cannot become a deliberate hot edit in transit.
+    c->cooling=observed;
     KzError err=c->active ? kz_check(c,false) : kz_preflight(c);
+    if (!allowHotEdit && c->cooling==KZ_RAISE_ONLY) c->cooling=KZ_FULL_ONLY;
     if (!err && c->intent==KZ_SMART_CONTROL && !kz_validate(&c->initial,rpm,n)) {
         // The firmware can raise demand between the policy sample and this
         // preflight. Preserve the most recent system floor before taking over.
@@ -529,6 +532,15 @@ KzError kz_set(KzControl *c,const int *rpm,int n) {
         return commit_goals(c,goals,n,KZ_OK);
     }
     return commit_goals(c,rpm,n,err);
+}
+
+KzError kz_set(KzControl *c,const int *rpm,int n) {
+    return set_goals(c,rpm,n,KZ_NORMAL,true);
+}
+
+KzError kz_set_manual(KzControl *c,const int *rpm,int n,KzCooling observed,bool allowHotEdit) {
+    if (c->intent!=KZ_MANUAL_CONTROL) return KZ_INVALID;
+    return set_goals(c,rpm,n,observed,allowHotEdit);
 }
 
 KzError kz_start_probe(KzControl *c) {

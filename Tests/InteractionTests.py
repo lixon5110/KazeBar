@@ -77,6 +77,10 @@ def exercise(browser, scheme, n):
     assert el('#apply').is_visible() and el('#resume').is_hidden()
     show(**dict(boost,sessionLeft=150))
     assert '交还系统' in el('#detailText').inner_text()
+    show(**dict(boost,sessionLeft=150,temp=91))
+    assert '交还系统' in el('#detailText').inner_text() and '恢复' in el('#durationLabel').inner_text()
+    show(**dict(boost,sessionLeft=151,temp=91))
+    assert '维持全速' in el('#detailText').inner_text() and '返回' in el('#durationLabel').inner_text()
     show(phase='active',testing=True,eligible='inUse',serial=50)
     assert el('#manualBtn').is_hidden() and el('[data-preset="balanced"]').is_disabled()
     show(temp=-1);assert el('#apply').is_disabled()
@@ -107,6 +111,33 @@ def exercise(browser, scheme, n):
         page.mouse.down()
     fans=[dict(min=2317,max=7826,target=v,rpm=v) for v in (4737,5111)[:n]]
     numbers=el('#rows .number')
+    if n==2:
+        split=[dict(min=1200,max=6200,rpm=2700,target=2700),dict(min=1400,max=7400,rpm=5900,target=5900)]
+        show(fans=split,phase='active',eligible='inUse',linked=False)
+        click('#link')
+        assert last()['type']=='preferences' and last()['linked']
+        assert [j.input_value() for j in numbers.all()]==['4950','5900']
+        assert '待应用' in el('#phase').inner_text()
+        show(fans=split,phase='active',eligible='inUse',linked=True)
+        click('#apply');check(dict(type='apply',rpm=[4950,5900],seconds=900))
+        # Reopening with link enabled need not imply the confirmed values
+        # were aligned. An arrow must never move a peer the wrong way.
+        show(fans=split,phase='active',eligible='inUse',serial=46,linked=True)
+        numbers.first.press('ArrowUp')
+        assert [j.input_value() for j in numbers.all()]==['2750','5960']
+        numbers.last.press('ArrowDown')
+        assert [j.input_value() for j in numbers.all()]==['2708','5910']
+    # The guard can raise a fixed target without changing the session serial.
+    # Never keep showing a superseded low draft after the machine cools.
+    show(fans=fans,phase='active',eligible='inUse',linked=False)
+    numbers.first.fill('5900')
+    assert '待应用' in el('#phase').inner_text()
+    escalated=[dict(f,target=f['max']) for f in fans]
+    show(fans=escalated,phase='active',eligible='inUse',linked=False,temp=82)
+    assert [j.input_value() for j in numbers.all()]==['7826']*n
+    assert '待应用' not in el('#phase').inner_text()
+    show(temp=84)
+    before=page.evaluate('sent.length')
     for temp in [50,91]:
         current=dict(fans=fans,temp=temp,linked=False)
         show(**current)

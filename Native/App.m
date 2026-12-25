@@ -274,6 +274,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     // The guard can raise a manual target while the panel is hidden.
     memcpy(updated.rpm,_goals,sizeof(updated.rpm));
     if (!kz_nudge(&_snapshot,updated.rpm,index,step,link)) return;
+    updated.hotEdit=kz_cooling(_snapshot.hottest,_snapshot.thermal)!=KZ_NORMAL;
     _wanted=updated;
     [self submit];
 }
@@ -690,7 +691,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     KzSignals signals={0};
     if (!_smart || _wanted.action!=KZ_ARM) return signals;
     uint64_t now=kz_millis();
-    BOOL fresh=_metricsAt && now>=_metricsAt && now-_metricsAt<=3500;
+    BOOL fresh=_metricsAt && now>=_metricsAt && now-_metricsAt<=KZ_LOAD_GAP_MS;
     if (fresh && [_prefs boolForKey:PrefPower]) {
         if (_metrics.power==KzOnBattery) signals.power=KZ_ECO;
         if (_metrics.power==KzOnAC) signals.power=KZ_PERFORMANCE;
@@ -700,8 +701,11 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         signals.night=kz_night((int)(time.hour*60+time.minute),(int)[_prefs integerForKey:PrefStart],
                                (int)[_prefs integerForKey:PrefEnd]);
     }
-    if (fresh && _metrics.cpu>0) signals.cpu=(uint32_t)_metrics.cpu;
-    if (fresh && _metrics.gpu>0) signals.gpu=(uint32_t)_metrics.gpu;
+    if (fresh) {
+        signals.sampledAt=_metricsAt;
+        signals.cpu=_metrics.cpu>=0?(uint32_t)_metrics.cpu:KZ_LOAD_UNKNOWN;
+        signals.gpu=_metrics.gpu>=0?(uint32_t)_metrics.gpu:KZ_LOAD_UNKNOWN;
+    }
     NSString *match=nil;
     if (_rules.count) {
         NSMutableSet *running=[NSMutableSet set];
@@ -709,7 +713,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             if (!app.terminated && app.bundleIdentifier) [running addObject:app.bundleIdentifier];
         }
         NSString *front=NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier;
-        BOOL busy=fresh && _loadGate.high && now>=_loadGate.last && now-_loadGate.last<=3500;
+        BOOL busy=fresh && _loadGate.high && now>=_loadGate.last && now-_loadGate.last<=KZ_LOAD_GAP_MS;
         NSDictionary *chosen=matchingRule(_rules,running,front,busy);
         signals.app=ruleProfile(chosen[@"mode"]);
         match=chosen[@"name"];
@@ -1029,6 +1033,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         }
         if (kz_validate(&_snapshot,req.rpm,(int)req.count)!=KZ_OK) { [self report:KZ_INVALID];return; }
         KzCooling cooling=kz_cooling(_snapshot.hottest,_snapshot.thermal);
+        req.hotEdit=cooling!=KZ_NORMAL;
         if (cooling!=KZ_NORMAL) for (int i=0;i<_snapshot.count;i++) {
             const KzFan *fan=&_snapshot.fans[i];
             if (cooling==KZ_RAISE_ONLY && _phase==Active && req.rpm[i]==_goals[i]) continue;
@@ -1229,7 +1234,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             if (_incoming.state==KZ_ENDING && _phase!=Ending) [self phase:Ending];
             if (_incoming.state==KZ_STARTING) {
                 _pendingStart=NO;
-                if (_smart && _phase!=Ending && _phase!=Starting) [self phase:Starting];
+                if (_phase!=Ending && _phase!=Starting) [self phase:Starting];
             }
             if ((_incoming.state==KZ_ACTIVE || (_smart && _incoming.state==KZ_ARMED)) &&
                 _phase!=Ending && !_pendingStart) {
