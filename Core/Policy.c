@@ -69,7 +69,7 @@ static void trend(KzPolicy *p, KzSignals s, int temp, uint64_t now) {
 KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
                           int temp, uint64_t now) {
     KzDecision out={0};
-    if (temp<=0 || temp>=KZ_LIMIT_C) {
+    if (temp<=0 || temp>KZ_MAX_TEMP_C) {
         *p=(KzPolicy){0};
         return out;
     }
@@ -118,6 +118,7 @@ KzDecision kz_policy_step(KzPolicy *p, const KzPlan *plan, KzSignals s,
             out.trigger=KZ_COOLDOWN;
         }
     }
+    if (desired && temp>=KZ_RAISE_C) desired=100;
     if (!desired || desired>p->percent) {
         p->percent=desired;
         p->loweredAt=now;

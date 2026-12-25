@@ -136,6 +136,116 @@
     [self refreshStatus];[self render];
 }
 
+- (void)smokeHotFixture:(int)n {
+    _sampleAt=kz_millis();
+    _snapshot=(KzSnapshot){.count=n,.hottest=91,.thermal=0,.status=KZ_OK};
+    for (int i=0;i<n;i++) {
+        int actual=i?5111:4737;
+        _snapshot.fans[i]=(KzFan){.rpm=actual,.minimum=2317,.maximum=7826,.target=actual};
+    }
+    [self refreshStatus];[self render];
+}
+
+// Run the native bridge and the unprivileged test guard together. Feed
+// the same callbacks used by the mouse monitor and application delegate
+// without synthesizing system-wide clicks or requesting accessibility.
+- (void)smokeHot:(int)stage {
+    static int tries=0,peer=-1;
+    static uint64_t lastReply=0;
+    if (++tries>140 || _issue!=KZ_OK) {
+        fprintf(stderr,"Hot smoke stopped at stage %d, phase %d, issue %s\n",stage,_phase,kz_error_key(_issue));
+        exit(80);
+    }
+    switch (stage) {
+        case 0: {
+            if (!_panel.visible || !_outsideClicks) exit(81);
+            _picking=YES;
+            [self dismissForOutsideClick];
+            if (!_panel.visible || !_outsideClicks) exit(82);
+            _picking=NO;_phase=Authorizing;
+            NSNotification *resign=[NSNotification notificationWithName:NSApplicationDidResignActiveNotification object:NSApp];
+            [self applicationDidResignActive:resign];
+            if (!_panel.visible || !_outsideClicks) exit(83);
+            _phase=Idle;
+            [self applicationDidResignActive:resign];
+            if (_panel.visible || _outsideClicks || !_hideTime) exit(84);
+            [self showPanel:nil];
+            if (!_panel.visible || !_outsideClicks || _hideTime) exit(85);
+            [_prefs setBool:NO forKey:PrefLink];
+            [_prefs setBool:YES forKey:PrefWheel];
+            [_prefs setBool:YES forKey:PrefCurve];
+            _rules=@[];
+            [self smokeHotFixture:KAZE_TEST_FANS];
+            if (![self canStartControl]) exit(86);
+            [_web evaluateJavaScript:@"(()=>{const b=document.getElementById('apply');"
+                "if (b.disabled||b.innerText!=='全速散热') return false;"
+                "const fields=[...document.querySelectorAll('#rows .number')];"
+                "if (fields.some(n=>n.disabled||n.value!=='7826')) return false;"
+                "fields.forEach((n,i)=>{n.value=i?'6500':'6000';n.dispatchEvent(new Event('input'));});"
+                "b.click();return true})()" completionHandler:^(id result,NSError *err){
+                    if (err || ![result boolValue]) exit(87);
+                }];
+            stage++;
+            break;
+        }
+        case 1:
+            if (_phase==Active) {
+                if (_goals[0]!=6000 || (KAZE_TEST_FANS==2 && _goals[1]!=6500)) exit(88);
+                _snapshot.status=KZ_IN_USE;
+                for (int i=0;i<KAZE_TEST_FANS;i++)
+                    _snapshot.fans[i].target=_snapshot.fans[i].rpm=_goals[i];
+                uint32_t serial=_serial;
+                [self wheelStep:-1 second:NO];
+                if (_serial!=serial || ![self canChangeControl]) exit(89);
+                peer=_peer;lastReply=_lastReply;
+                [self dismissForOutsideClick];
+                if (_panel.visible || _outsideClicks || !_hideTime || _phase!=Active) exit(90);
+                stage++;
+            }
+            break;
+        case 2:
+            if (_lastReply>lastReply) {
+                if (_panel.visible || _peer!=peer || _phase!=Active || _goals[0]!=6000) exit(91);
+                [self showPanel:nil];
+                [_web evaluateJavaScript:@"document.getElementById('closeBtn').click()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 3:
+            if (!_panel.visible) {
+                if (_outsideClicks || _phase!=Active || _peer!=peer) exit(92);
+                printf("PASS native outside dismissal: %d fans, focus loss, click-away, hidden heartbeat, close button, sheet and authorization exceptions\n",KAZE_TEST_FANS);
+                [self showPanel:nil];
+                _snapshot.hottest=95;
+                [self render];
+                [_web evaluateJavaScript:@"document.getElementById('apply').click()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 4:
+            if (_phase==Active && _goals[0]==7826) {
+                if (KAZE_TEST_FANS==2 && _goals[1]!=7826) exit(93);
+                _snapshot.hottest=91;
+                [self render];
+                [_web evaluateJavaScript:@"document.querySelector('[data-preset=balanced]').click()" completionHandler:nil];
+                stage++;
+            }
+            break;
+        case 5:
+            if (_phase==Active && _smart && _decision.percent==100) {
+                if (_peer!=peer || _goals[0]!=7826 || (KAZE_TEST_FANS==2 && _goals[1]!=7826)) exit(94);
+                printf("PASS native hot boost: %d fans, 91 C manual, 95 C full, balanced maximum and wheel floor\n",KAZE_TEST_FANS);
+                quitUnderTest=YES;
+                [_web evaluateJavaScript:@"document.getElementById('quit').click()" completionHandler:nil];
+                return;
+            }
+            break;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,200*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        [self smokeHot:stage];
+    });
+}
+
 - (void)smokeStage:(int)index {
     static int waits=0;
     if (!_ready && waits++<60) {
@@ -147,6 +257,10 @@
     if (!_ready || !self->_panel.visible || NSApp.activationPolicy!=NSApplicationActivationPolicyAccessory) {
         fprintf(stderr,"Panel failed to start: ready %d, visible %d, policy %ld\n",_ready,_panel.visible,(long)NSApp.activationPolicy);
         exit(2);
+    }
+    if (KAZE_TEST_HOT) {
+        [self smokeHot:0];
+        return;
     }
     if (index==0 && KAZE_TEST_FANS==1) {
         _rules=@[];
@@ -165,7 +279,7 @@
         [_prefs setBool:YES forKey:PrefPredict];
         [_prefs setBool:YES forKey:PrefPower];
     }
-    if (index==16) {
+    if (index==17) {
         _phase=Idle; _boostLeft=0; _smart=NO;
         [self smokeFixtures:2];
         memset(_goals,0,sizeof(_goals));
@@ -227,7 +341,7 @@
         [self smokeSession:0];
         return;
     }
-    NSArray *names=@[@"single-light",@"dual-light",@"dual-dark",@"single-dark",@"settings",@"fanless",@"rules",@"curve",@"history",@"self-test",@"quiet",@"preview",@"profiles",@"shortcuts",@"events",@"boost"];
+    NSArray *names=@[@"single-light",@"dual-light",@"dual-dark",@"single-dark",@"settings",@"fanless",@"rules",@"curve",@"history",@"self-test",@"quiet",@"preview",@"profiles",@"shortcuts",@"events",@"boost",@"hot-boost"];
     BOOL dark=index==2 || index==3 || index==15;
     NSApp.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
     int fans=index==5?0:((index==1||index==2||index>=6)?2:1);
@@ -246,7 +360,12 @@
         _boostLeft=107;_smart=YES;
         _goals[0]=6100; _goals[1]=6450;
     }
-    [self smokeFixtures:fans];
+    if (index==16) {
+        _boostLeft=0;_smart=NO;
+        memset(_goals,0,sizeof(_goals));
+        [_prefs setBool:YES forKey:PrefLink];
+        [self smokeHotFixture:fans];
+    } else [self smokeFixtures:fans];
     if (index==15) {
         _snapshot.fans[0].rpm=6065; _snapshot.fans[1].rpm=6420;
         _snapshot.hottest=71;
@@ -258,7 +377,7 @@
     if (index==7) [_web evaluateJavaScript:@"document.getElementById('curveBtn').click()" completionHandler:nil];
     if (index==8) [_web evaluateJavaScript:@"['backBtn','backBtn','historyBtn'].forEach(id=>document.getElementById(id).click())" completionHandler:nil];
     if (index==9) [_web evaluateJavaScript:@"['backBtn','options','testBtn'].forEach(id=>document.getElementById(id).click())" completionHandler:nil];
-    if (index>=10) {
+    if (index>=10 && index<=15) {
         NSArray *clicks=@[@"backBtn backBtn rulesBtn quietBtn",@"backBtn curveBtn simulate",
             @"backBtn backBtn backBtn options profilesBtn",@"backBtn advancedBtn",
             @"backBtn backBtn historyBtn eventsBtn",@"backBtn backBtn"];
@@ -273,7 +392,7 @@
         [self->_web evaluateJavaScript:probe completionHandler:^(id response,NSError *err){
             NSArray *v=response;
             NSLog(@"Stage %@ -> %@, error %@",names[index],v,err);
-            NSArray *pages=@[@"main",@"main",@"main",@"main",@"settings",@"main",@"rulesPage",@"curvePage",@"historyPage",@"testPage",@"quietPage",@"previewPage",@"profilesPage",@"advancedPage",@"eventsPage",@"main"];
+            NSArray *pages=@[@"main",@"main",@"main",@"main",@"settings",@"main",@"rulesPage",@"curvePage",@"historyPage",@"testPage",@"quietPage",@"previewPage",@"profilesPage",@"advancedPage",@"eventsPage",@"main",@"main"];
             if (err || v.count!=8 || ![v[7] isEqual:pages[index]] || [v[0] intValue]!=fans || [v[1] intValue]>1 ||
                 [v[2] intValue]>1 || [v[3] intValue]<20 || [v[4] boolValue]!=dark ||
                 [v[5] boolValue]!=(index==4) || [v[6] boolValue]!=(index==6)) exit(7);

@@ -97,7 +97,65 @@ def exercise(browser, scheme, n):
     assert el('#apply').is_disabled()
     show(phase='active',eligible='readOnly',fans=[dict(min=-1,max=-1,target=-1,rpm=-1)])
     assert el('#apply').is_disabled() and el('.number').is_disabled() and el('#automatic').is_enabled()
-    show(temp=85);assert el('#apply').is_disabled()
+    show(temp=84)
+    before=page.evaluate('sent.length')
+    # Replay a 91 C panel, including the old 4500 RPM draft below both fans.
+    fans=[dict(min=2317,max=7826,target=v,rpm=v) for v in (4737,5111)[:n]]
+    show(fans=fans,temp=50)
+    numbers=el('#rows .number')
+    bars=el('#rows input[type=range]')
+    assert all(numbers.nth(i).input_value()=='4500' for i in range(n))
+    show(fans=fans,temp=91);fit('main')
+    assert page.evaluate('sent.length')==before
+    assert el('#apply').is_enabled() and el('#apply').inner_text()=='全速散热'
+    assert '只可提速' in el('#notice').inner_text()
+    assert all(numbers.nth(i).input_value()=='7826' and numbers.nth(i).is_enabled() for i in range(n))
+    assert all(bars.nth(i).get_attribute('min')==str(fans[-1]['rpm']) for i in range(n))
+    for mode in ('balanced','performance','maximum'):
+        assert el(f'[data-preset={mode}]').is_enabled()
+    click('#apply');check(dict(type='apply',rpm=[7826]*n,seconds=900))
+    show(fans=fans,temp=91)
+    click('[data-preset=maximum]');check(dict(type='preset',mode='maximum'))
+    show(fans=fans,temp=91)
+    numbers.first.fill('4500')
+    assert numbers.first.get_attribute('aria-invalid')=='true' and el('#apply').is_disabled()
+    numbers.first.fill('6000')
+    assert el('#apply').is_enabled() and el('#apply').inner_text()=='应用提速'
+    if n==2:
+        assert numbers.last.input_value()=='6000'
+        click('#link')
+        assert bars.first.get_attribute('min')=='4737'
+        show(fans=fans,temp=91,linked=False)
+        numbers.last.fill('6500')
+    click('#apply');check(dict(type='apply',rpm=[6000,6500][:n],seconds=900))
+    show(fans=fans,temp=91,linked=False)
+    numbers.first.fill('5300')
+    rising=[dict(f,rpm=5500+i*100) for i,f in enumerate(fans)]
+    show(fans=rising,temp=92,linked=False)
+    assert el('#apply').is_disabled()
+    numbers.first.press('Enter')
+    assert numbers.first.input_value()=='5500'
+    bars.first.press('ArrowLeft')
+    assert numbers.first.input_value()=='5500'
+    for temp,pressure in [(95,0),(96,1),(72,2),(91,2)]:
+        show(fans=fans,temp=temp,thermal=pressure);fit('main')
+        assert el('#apply').is_enabled() and el('#apply').inner_text()=='全速散热'
+        assert all(numbers.nth(i).is_disabled() and numbers.nth(i).input_value()=='7826' for i in range(n))
+        click('#apply');check(dict(type='apply',rpm=[7826]*n,seconds=900))
+    show(fans=fans,temp=91,thermal=3,eligible='hot')
+    assert el('#apply').is_disabled() and el('[data-preset=maximum]').is_disabled()
+    assert '危急' in el('#notice').inner_text()
+    show(fans=fans,temp=91,issue='restore')
+    assert el('#apply').is_disabled() and '恢复' in el('#notice').inner_text()
+    show(fans=fans,temp=91,phase='active',eligible='inUse')
+    click('#closeBtn');check(dict(type='hide'))
+    page.keyboard.press('Escape');check(dict(type='hide'))
+    assert el('#automatic').is_enabled()
+    click('#automatic');check(dict(type='automatic'))
+    show(temp=85);assert el('#apply').is_enabled()
+    click('#options');click('#testBtn')
+    assert el('#startTest').is_disabled() and '65' in el('#testStatus').inner_text()
+    click('#backBtn');click('#backBtn')
     show(alert='风扇 1 有散热需求但持续停转，请检查。')
     assert '停转' in el('#notice').inner_text()
     fit('main')

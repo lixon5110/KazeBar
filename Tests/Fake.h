@@ -68,7 +68,7 @@ static inline int thermal_fake(void *ctx) { return ((Fake *)ctx)->pressure; }
 static inline bool pause_fake(void *ctx,unsigned ms,bool restoring) {
     Fake *m=ctx;
     m->delayTotal+=(int)ms;
-    if (m->hotDuringRequest && ms) m->pressure=2;
+    if (m->hotDuringRequest && ms) m->pressure=3;
     return restoring || !m->cancel || !ms;
 }
 #define TEMP_KEY KZ_KEY('T','C','0','P')

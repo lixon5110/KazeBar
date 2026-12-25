@@ -59,7 +59,7 @@ int kz_temperature(const KzValue *v) {
     if (v->type == KZ_FLT && v->size == 4) memcpy(&t, v->bytes, sizeof(t));
     else if (v->type == KZ_SP78 && v->size == 2) t = (float)(int16_t)be16(v) / 256;
     else return -1;
-    return (isfinite(t) && t >= 1 && t < 127) ? (int)(t + 0.5f) : -1;
+    return (isfinite(t) && t >= 1 && t < KZ_MAX_TEMP_C) ? (int)(t + 0.5f) : -1;
 }
 
 static int hottest(const KzBus *b, uint64_t *sensors) {
@@ -106,10 +106,14 @@ static int fan_count(const KzBus *b) {
 
 static bool automatic(int mode) { return mode == 0 || mode == 3; }
 
-static KzError heat(int thermal, int cpu) {
-    if (thermal < 0 || thermal > 3) return KZ_SENSOR;
-    if (thermal >= 2 || cpu >= KZ_LIMIT_C) return KZ_HOT;
-    return KZ_OK;
+KzCooling kz_cooling(int temp,int thermal) {
+    if (thermal>=2 || temp>=KZ_FULL_C) return KZ_FULL_ONLY;
+    return temp>=KZ_RAISE_C ? KZ_RAISE_ONLY : KZ_NORMAL;
+}
+
+static KzError heat(int thermal,int cpu) {
+    if (thermal<0 || thermal>3 || cpu<=0 || cpu>KZ_MAX_TEMP_C) return KZ_SENSOR;
+    return thermal==3 ? KZ_HOT : KZ_OK;
 }
 
 static KzError control_heat(KzControl *c,int thermal,int temp,uint64_t sensors) {
@@ -117,9 +121,11 @@ static KzError control_heat(KzControl *c,int thermal,int temp,uint64_t sensors) 
     if (err) return err;
     // Missing optional sensor keys are normal on a fresh machine. A valid
     // channel disappearing during control must not look like a temperature drop.
-    if (temp<=0 || !sensors || (c->watchedSensors & sensors)!=c->watchedSensors)
+    if (!sensors || (c->watchedSensors & sensors)!=c->watchedSensors)
         return KZ_SENSOR;
     if (c->intent==KZ_PROBE_CONTROL && (thermal!=0 || temp>=KZ_PROBE_LIMIT_C)) return KZ_HOT;
+    KzCooling cooling=kz_cooling(temp,thermal);
+    if (cooling>c->cooling) c->cooling=cooling;
     c->watchedSensors=sensors;
     return KZ_OK;
 }
@@ -187,9 +193,7 @@ KzError kz_scan(const KzBus *b, KzSnapshot *s) {
     }
     if (invalid) return s->status = KZ_READ_ONLY;
     if (busy) return s->status = KZ_IN_USE;
-    KzError status=heat(s->thermal,s->hottest);
-    if (status==KZ_OK && s->hottest<=0) status=KZ_SENSOR;
-    return s->status=status;
+    return s->status=heat(s->thermal,s->hottest);
 }
 
 KzError kz_preflight(KzControl *c) {
@@ -209,6 +213,7 @@ KzError kz_preflight(KzControl *c) {
                 a->targetValue.type!=b->targetValue.type) return KZ_VERIFY;
         }
     }
+    c->cooling=KZ_NORMAL;
     err=control_heat(c,s.thermal,s.hottest,s.sensors);
     if (!err) c->initial=s;
     return err;
@@ -307,7 +312,11 @@ static KzError settle(KzControl *c, unsigned ms) {
     if (!b->delay(b->ctx,ms,false)) return KZ_CANCELLED;
     uint64_t sensors;
     int temp=hottest(b,&sensors);
-    return control_heat(c,b->thermal(b->ctx),temp,sensors);
+    KzCooling before=c->cooling;
+    KzError err=control_heat(c,b->thermal(b->ctx),temp,sensors);
+    // An ordinary request can become unsafe while waiting for firmware.
+    if (before==KZ_NORMAL && c->cooling==KZ_RAISE_ONLY) c->cooling=KZ_FULL_ONLY;
+    return err;
 }
 
 static KzError enter_mode(KzControl *c, int i) {
@@ -363,29 +372,54 @@ static KzError enter_mode(KzControl *c, int i) {
     return KZ_OK;
 }
 
-static KzError target(KzControl *c, int fan, int goal) {
+// Recheck both the tachometer and the controller's demand after acquiring
+// each fan. Firmware may have raised either during the authorization delay.
+static KzError protect_goal(KzControl *c,int fan,int *goal) {
+    const KzFan *f=&c->initial.fans[fan];
+    if (c->cooling==KZ_NORMAL || *goal==f->maximum) return KZ_OK;
+    if (c->cooling==KZ_FULL_ONLY || c->intent==KZ_SMART_CONTROL) {
+        *goal=f->maximum;
+        return KZ_OK;
+    }
+    int rpm=speed(&c->bus,fan,'A','c',NULL);
+    int demand=speed(&c->bus,fan,'T','g',NULL);
+    if (rpm<0 || demand<0) return KZ_SENSOR;
+    if (*goal<f->rpm) *goal=f->rpm;
+    if (*goal<f->target) *goal=f->target;
+    if (*goal<rpm) *goal=rpm;
+    if (*goal<demand) *goal=demand;
+    if (c->active && *goal<c->goals[fan]) *goal=c->goals[fan];
+    if (*goal>f->maximum) *goal=f->maximum;
+    return KZ_OK;
+}
+
+static KzError target(KzControl *c,int fan,int goal) {
     const KzBus *b = &c->bus;
     KzValue v = c->initial.fans[fan].targetValue;
-    if (!kz_encode_rpm(&v,goal)) return KZ_INVALID;
     // A successful write may take a second to become visible (e.g. M4 mini).
     // Never restart that interval by repeatedly writing an acknowledged target.
     bool ack=false;
     for (int i=0;i<16 && !ack;++i) {
-        if (i) {
-            KzError err=settle(c,100);
-            if (err) return err;
-        }
+        if (i && !b->delay(b->ctx,100,false)) return KZ_CANCELLED;
         const KzFan *base=&c->initial.fans[fan];
         int maximum=speed(b,fan,'M','x',NULL);
         int minimum=minimum_speed(b,fan,maximum);
         if (fan_count(b)!=c->initial.count || maximum<=minimum || minimum<1) return KZ_SENSOR;
         if (maximum!=base->maximum || minimum!=base->minimum) return KZ_VERIFY;
+        KzError err=settle(c,0);
+        if (!err) err=protect_goal(c,fan,&goal);
+        if (err) return err;
+        if (!kz_encode_rpm(&v,goal)) return KZ_INVALID;
+        if (!i && c->active && goal==c->goals[fan]) return KZ_OK;
         ack=b->write(b->ctx,kz_fan_key(fan,'T','g'),&v);
     }
     if (!ack) return KZ_WRITE;
     for (int i=0;i<=15;++i) {
         int actual=speed(b,fan,'T','g',NULL);
-        if (actual>=goal-2 && actual<=goal+2) return KZ_OK;
+        if (actual>=goal-2 && actual<=goal+2) {
+            c->goals[fan]=goal;
+            return KZ_OK;
+        }
         if (i<15) {
             KzError err=settle(c,100);
             if (err) return err;
@@ -436,24 +470,36 @@ int kz_avoid(const KzFan *fan, int rpm, KzBand band) {
     return fan->maximum-band.high<50 ? fan->maximum : band.high+50;
 }
 
-static KzError commit_goals(KzControl *c, const int *rpm, int n, KzError err) {
-    bool starting=!c->active;
-    if (!err) err=kz_validate(&c->initial,rpm,n);
-    if (!err && !c->bus.write) err = KZ_READ_ONLY;
-    for (int i=0; !err && i<n; ++i) {
-        if (!c->bus.delay(c->bus.ctx,0,false)) { err = KZ_CANCELLED; break; }
-        err=settle(c,0);
-        if (!err && starting) err=enter_mode(c,i);
-        if (!err && starting) err=settle(c,0);
-        if (!err && (starting || rpm[i]!=c->goals[i])) err=target(c,i,rpm[i]);
+static KzError write_goals(KzControl *c,const int *rpm,int n) {
+    for (int i=0;i<n;++i) {
+        KzError err=settle(c,0);
+        if (!err && !c->active) err=enter_mode(c,i);
+        if (!err) err=target(c,i,rpm[i]);
+        if (err) return err;
     }
-    if (!err) {
-        memcpy(c->goals,rpm,(size_t)n*sizeof(*rpm));
-        c->active = true;
-        err = kz_check(c,false);
-        for (int attempt=0; err==KZ_VERIFY && attempt<15; ++attempt) {
-            err=settle(c,100);
-            if (!err) err=kz_check(c,false);
+    c->active=true;
+    KzError err=kz_check(c,false);
+    for (int attempt=0;err==KZ_VERIFY && attempt<15;++attempt) {
+        err=settle(c,100);
+        if (!err) err=kz_check(c,false);
+    }
+    return err;
+}
+
+static KzError commit_goals(KzControl *c,const int *rpm,int n,KzError err) {
+    KzCooling initial=c->cooling;
+    if (!err) err=kz_validate(&c->initial,rpm,n);
+    if (!err && !c->bus.write) err=KZ_READ_ONLY;
+    if (!err) err=write_goals(c,rpm,n);
+    // A rise while writing a later fan or checking readback must also cover
+    // earlier fans. Only a single additional pass is needed at full speed.
+    if (!err && c->cooling>initial) {
+        c->cooling=KZ_FULL_ONLY;
+        for (int i=0;i<n;i++) {
+            if (c->goals[i]!=c->initial.fans[i].maximum) {
+                err=write_goals(c,rpm,n);
+                break;
+            }
         }
     }
     if (err && !kz_restore(c)) return KZ_RESTORE;
@@ -462,6 +508,7 @@ static KzError commit_goals(KzControl *c, const int *rpm, int n, KzError err) {
 
 KzError kz_set(KzControl *c,const int *rpm,int n) {
     if (!c->active && kz_claimed(c)) return KZ_RESTORE;
+    c->cooling=KZ_NORMAL;
     KzError err=c->active ? kz_check(c,false) : kz_preflight(c);
     if (!err && c->intent==KZ_SMART_CONTROL && !kz_validate(&c->initial,rpm,n)) {
         // The firmware can raise demand between the policy sample and this

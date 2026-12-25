@@ -94,7 +94,10 @@ static void prediction(void) {
     CHECK(!kz_policy_step(&p,&plan,s,41,24000).percent);
     CHECK(!kz_policy_step(&p,&plan,s,54,34001).percent);
     CHECK(!kz_policy_step(&p,&plan,(KzSignals){.cpu=100,.app=KZ_SYSTEM},70,35000).percent);
-    CHECK(!kz_policy_step(&p,&plan,(KzSignals){.gpu=100},85,36000).percent);
+    CHECK(kz_policy_step(&p,&plan,(KzSignals){.gpu=100},85,36000).percent==100);
+    CHECK(kz_policy_step(&p,&plan,(KzSignals){.night=1},91,37000).percent==100);
+    CHECK(!kz_policy_step(&p,&plan,(KzSignals){.app=KZ_SYSTEM},91,38000).percent);
+    CHECK(!kz_policy_step(&p,&plan,(KzSignals){.app=KZ_MAXIMUM},128,39000).percent);
     p=(KzPolicy){0};
     CHECK(kz_policy_step(&p,&plan,s,55,1000).percent==30);
     d=kz_policy_step(&p,&plan,s,70,11000);

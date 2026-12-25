@@ -100,7 +100,9 @@ body.has-notice #monitor:has(.many) #rows{max-height:64px}
 .bounds{display:flex;justify-content:space-between;color:var(--quiet);font-size:10.5px;line-height:14px}
 .number{width:58px;height:28px;text-align:center;background:var(--fill);border-radius:6px;font-size:13px;font-weight:550;align-self:start;font-variant-numeric:tabular-nums;user-select:text;-webkit-user-select:text;cursor:text}
 .number[aria-invalid=true]{color:var(--red);outline:1.5px solid var(--red)}
-#adjust:has(input:disabled) .adjust-row{opacity:.65}
+.adjust-row:not(.fixed):has(input:disabled){opacity:.65}
+.adjust-row.fixed .number{color:var(--accent);opacity:1;cursor:default;-webkit-text-fill-color:currentColor}
+.adjust-row.fixed .range input::-webkit-slider-thumb{visibility:hidden}
 #actions{display:grid;grid-template-columns:.85fr 1.15fr;gap:10px;flex:none;padding:7px 0 17px}
 .primary,.secondary{height:36px;font-size:13px;font-weight:550;border-radius:9px}
 button.primary{background:var(--accent);color:var(--on)}

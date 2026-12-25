@@ -20,7 +20,7 @@
     readOnly: '控制器没有提供完整的调速信息。当前仅显示可读取的转速。',
     inUse: '已有其他程序在控制风扇。请先在该程序中恢复自动调速。',
     invalid: '目标转速超出当前范围，请检查设置后再试。',
-    hot: '温度或系统热压力过高，已暂停调速。',
+    hot: '系统热压力已达危急级别，风扇交由 macOS 控制。',
     headroom: '可用转速余量不足 500 RPM，请等风扇降速后再试。',
     write: '控制器拒绝写入。请确认机型支持调速。',
     verify: '控制器回读与目标不符，已停止手动调速。',
@@ -39,16 +39,30 @@
   const safeFan = f => Number.isInteger(f.min) && Number.isInteger(f.max) &&
     f.min > 0 && f.max > f.min && f.max <= 16383;
   const fmtTime = left => Math.floor(left / 60)+':'+String(left % 60).padStart(2,'0');
-  let snap, page='main', rows=[], targets=[], config='', prefs={}, editing=-1, rulesKey='';
+  let snap, page='main', rows=[], targets=[], floors=[], config='', prefs={}, editing=-1, rulesKey='';
   let awaiting=false,manualPreview=false;
   const locked = () => awaiting || ['authorizing','starting','ending'].includes(snap?.phase);
   const active = () => snap?.phase === 'active';
   const managed = () => !!(snap?.smart || snap?.testing);
+  const fullOnly = () => snap?.thermal===2 || snap?.temp>=(snap?.fullAt ?? 95);
+  const hot = () => fullOnly() || snap?.temp>=(snap?.raiseAt ?? 85);
   const canChange = () => !snap?.testing && !!snap?.fans.length && snap.fans.every(safeFan) &&
-    !['restore','unconfirmed'].includes(snap.issue) && snap.temp>0 && snap.temp<85 && snap.thermal>=0 && snap.thermal<2 &&
-    snap.fans.every(f=>Number.isInteger(f.rpm) && f.rpm>=0 && f.rpm<=16383) &&
+    !['restore','unconfirmed'].includes(snap.issue) && Number.isInteger(snap.temp) && snap.temp>0 &&
+    snap.temp<=(snap.maxTemp ?? 127) && Number.isInteger(snap.thermal) && snap.thermal>=0 && snap.thermal<3 &&
+    snap.fans.every(f=>Number.isInteger(f.rpm) && f.rpm>=0 && f.rpm<=16383 &&
+      Number.isInteger(f.target) && f.target>=0 && f.target<=16383) &&
     (snap.eligible==='ok' || (active() && snap.eligible==='inUse'));
   const canControl = () => (!managed() || manualPreview) && canChange();
+  function updateFloors() {
+    const fans=snap.fans;
+    floors=fans.map(f=>f.min);
+    if (!hot() || !canChange()) return;
+    floors=fans.map(f=>fullOnly()?f.max:clamp(Math.max(f.rpm,f.target),f.min,f.max));
+    if (prefs.linked && fans.length>1) {
+      const ratio=Math.max(...fans.map((f,i)=>(floors[i]-f.min)/(f.max-f.min)));
+      floors=fans.map(f=>Math.round(f.min+ratio*(f.max-f.min)));
+    }
+  }
   const svgNS = 'http://www.w3.org/2000/svg';
   function shape(parent, tag, attrs) {
     const el=document.createElementNS(svgNS,tag);
@@ -96,17 +110,17 @@
     bar.type='range'; bar.step='1'; bar.min=f.min; bar.max=f.max;
     bar.setAttribute('aria-label',name+'目标转速');
     const bounds=el(control,'div','bounds');
-    el(bounds,'span','',f.min); el(bounds,'span','',f.max);
+    const lower=el(bounds,'span','',f.min);
+    el(bounds,'span','',f.max);
     const num=el(row,'input','number');
     num.type='text'; num.inputMode='numeric'; num.maxLength=5;
     num.spellcheck=false; num.autocomplete='off';
     num.setAttribute('aria-label',name+'目标转速数值');
-    num.title='输入 '+f.min+' 至 '+f.max+' RPM，或用方向键微调';
     const adjust = e => {
       const delta = {ArrowRight:1,ArrowLeft:-1,ArrowUp:1,ArrowDown:-1}[e.key];
       if (!delta || (e.target === num && ['ArrowLeft','ArrowRight'].includes(e.key))) return;
       e.preventDefault();
-      const v=clamp(targets[i]+(e.shiftKey?10:50)*delta,f.min,f.max);
+      const v=clamp(targets[i]+(e.shiftKey?10:50)*delta,floors[i],f.max);
       num.value=v;
       num.removeAttribute('aria-invalid');
       setGoal(i,v);
@@ -118,11 +132,11 @@
     });
     bar.addEventListener('input',()=>{
       const v=Number(bar.value);
-      setGoal(i,v===f.max || v===f.min?v:clamp(Math.round(v/50)*50,f.min,f.max));
+      setGoal(i,v===f.max || v===floors[i]?v:clamp(Math.round(v/50)*50,floors[i],f.max));
     });
     num.addEventListener('focus',()=>{ editing=i; num.select(); });
     num.addEventListener('input',()=>{
-      const valid=/^\d{1,5}$/.test(num.value) && Number(num.value)>=f.min && Number(num.value)<=f.max;
+      const valid=/^\d{1,5}$/.test(num.value) && Number(num.value)>=floors[i] && Number(num.value)<=f.max;
       num.setAttribute('aria-invalid',String(!valid));
       if(valid) setGoal(i,Number(num.value)); else refreshButtons();
     });
@@ -133,11 +147,12 @@
       num.removeAttribute('aria-invalid');
       if (invalid) refreshButtons();
     });
-    return {gauge,name,live,pointer,rpm,bar,num};
+    return {gauge,name,live,pointer,rpm,bar,num,lower,row};
   }
   function setGoal(index,rpm) {
     if(locked() || !canControl()) return;
     const source=snap.fans[index];
+    rpm=clamp(rpm,floors[index],source.max);
     const fraction=(rpm-source.min)/(source.max-source.min);
     targets[index]=rpm;
     if (prefs.linked) snap.fans.forEach((f,i)=>{
@@ -153,8 +168,11 @@
         f.rpm>0 && f.target>0 && Math.abs(f.target-f.rpm)<=Math.max(120,.05*f.target));
       byId('phase').textContent=dirty?'手动调速 · 待应用':synced?'手动调速 · 已达目标':'手动调速 · 等待响应';
     }
-    byId('apply').disabled = !canControl() || locked() || invalid;
-    caption(byId('apply'),manualPreview?'应用手动转速':({
+    const raising=hot() && canControl() && !locked();
+    const maximum=raising && snap.fans.every((f,i)=>targets[i]===f.max);
+    const alreadyFull=maximum && active() && !managed() && snap.fans.every(f=>f.target===f.max);
+    byId('apply').disabled = !canControl() || locked() || invalid || alreadyFull;
+    caption(byId('apply'),alreadyFull?'已设全速':maximum?'全速散热':raising?'应用提速':manualPreview?'应用手动转速':({
       authorizing:'等待授权…', starting:'正在调节…', ending:'正在恢复…', active:'更新转速'
     })[snap.phase] || '应用转速');
     byId('apply').title=active() || snap.phase==='armed'?'保留原定恢复时间':'需要本次调速的管理员授权';
@@ -194,11 +212,16 @@
         r.num.value='';
         return;
       }
+      const low=floors[i],fixed=low===f.max;
+      r.row.classList.toggle('fixed',fixed);
+      r.lower.textContent=fixed?'全速':low;
+      r.num.title=fixed?'当前仅可全速散热':'输入 '+low+' 至 '+f.max+' RPM，或用方向键微调';
+      r.bar.min=fixed?f.min:low;
       r.bar.value=targets[i];
-      r.bar.style.setProperty('--percent',((targets[i]-f.min)/(f.max-f.min)*100)+'%');
+      r.bar.style.setProperty('--percent',(fixed?100:(targets[i]-low)/(f.max-low)*100)+'%');
       r.bar.setAttribute('aria-valuetext',targets[i]+' RPM');
       if(editing!==i) r.num.value=targets[i];
-      r.bar.disabled=r.num.disabled=locked() || !canControl();
+      r.bar.disabled=r.num.disabled=fixed || locked() || !canControl();
     });
   }
   // @controls
@@ -208,7 +231,7 @@
   // @preview
   function render(state){
     const wasActive=active(),wasManaged=managed(),wasBoost=!!snap?.boostLeft;
-    const wasBusy=locked(),serial=snap?.serial;
+    const wasBusy=locked(),serial=snap?.serial,wasHot=hot() && canChange();
     snap=state;
     if (!snap.smart || wasBoost!==!!snap.boostLeft || snap.serial!==serial || !['active','armed'].includes(snap.phase)) manualPreview=false;
     awaiting=false;
@@ -218,7 +241,8 @@
     if (state.events) eventData=state.events;
     const n=snap.fans.length;
     const layout=snap.fans.map(f=>f.min+':'+f.max).join('/');
-    if(layout!==config || n!==rows.length) {
+    const newLayout=layout!==config || n!==rows.length;
+    if(newLayout) {
       editing=-1;
       config=layout;
       byId('gauges').replaceChildren(); byId('rows').replaceChildren();
@@ -239,6 +263,18 @@
        snap.fans.every(f=>f.target>=f.min && f.target<=f.max)) {
       if (editing>=0) rows[editing]?.num.blur();
       targets=snap.fans.map(f=>f.target);
+    }
+    updateFloors();
+    // Only prepare a draft. Receiving telemetry never requests a fan write.
+    if (hot() && canChange()) {
+      const suggestFull=snap.phase==='auto' && (newLayout || !wasHot || wasActive || wasManaged);
+      targets=snap.fans.map((f,i)=>suggestFull?f.max:clamp(targets[i],floors[i],f.max));
+      if (editing>=0) {
+        const num=rows[editing].num;
+        if (suggestFull || floors[editing]===snap.fans[editing].max) {
+          num.value=targets[editing];num.removeAttribute('aria-invalid');num.blur();
+        } else if (Number(num.value)<floors[editing]) num.setAttribute('aria-invalid','true');
+      }
     }
     byId('monitor').hidden=!n;
     byId('empty').hidden=!!n;
@@ -265,16 +301,20 @@
     }
     const phaseLabels={active:snap.testing?'风扇自检':snap.smart?modeTitle():'手动调速',armed:'智能待命 · 系统自动',
       authorizing:'等待系统授权',starting:'正在应用',ending:'正在恢复'};
-    const idleLabel=critical?'待检查':snap.eligible==='inUse'?'其他程序控制':['readOnly','sensor'].includes(snap.eligible)?'仅监测':snap.eligible==='hot'?'温度保护':'系统自动';
+    const idleLabel=critical?'待检查':snap.eligible==='inUse'?'其他程序控制':['readOnly','sensor'].includes(snap.eligible)?'仅监测':snap.eligible==='hot'?'热压力危急':hot() && canChange()?'系统自动 · 可提速':'系统自动';
     byId('phase').textContent=phaseLabels[snap.phase]||idleLabel;
     byId('mode').dataset.kind=critical?'error':locked()?'busy':active()?'manual':'idle';
     byId('degrees').textContent=snap.temp>0?snap.temp+' °C':['热状态正常','轻度热压力','热压力高','热压力严重'][snap.thermal] || '温度未知';
     if(snap.phase==='authorizing') msg='仅本次调速需要 macOS 管理员确认。不会保存密码。';
+    if (issue==='hot' && snap.thermal!==3 && snap.eligible!=='hot')
+      msg=snap.probeIssue==='hot'?'自检需低于 65 °C 且热状态正常。':'上次调速因系统热压力危急而结束。';
     if (!msg && snap.alert) msg=snap.alert;
+    const hint=!msg && hot() && canControl() && !locked();
+    if (hint) msg=fullOnly()?'当前仅可全速散热或交还系统。':'高温时只可提速，可拖动调节或直接全速。';
     byId('rescan').hidden=!n || critical || !checkIdle() ||
       !['readOnly','offline','sensor','inUse'].includes(issue);
     byId('notice').hidden=!msg;
-    byId('notice').className=critical?'danger':['expired','sleep','cancelled'].includes(issue)||snap.phase==='authorizing'?'info':'';
+    byId('notice').className=critical?'danger':hint || ['expired','sleep','cancelled'].includes(issue)||snap.phase==='authorizing'?'info':'';
     byId('notice').querySelector('span').textContent=msg;
     document.body.classList.toggle('has-notice',!!msg);
     renderPrefs();renderFans();refreshButtons();renderRules(msg);renderModes();renderTest();
@@ -315,7 +355,9 @@
   on('rescan',()=>send('retry'));
   on('link',()=>{
     prefs.linked=!prefs.linked;
+    updateFloors();
     if(prefs.linked) setGoal(0,targets[0]);
+    else renderFans();
     savePrefs();
   });
   for (const id of ['visible','showRPM','showTemp','showIcon']) byId(id).addEventListener('change',e=>{

@@ -72,6 +72,10 @@
     return (profileLabels[snap.effective] || '智能')+'调速';
   }
   function policyStatus(){
+    if (active() && hot() && snap.boostLeft && snap.resumeManual)
+      return '极速结束时若仍处于高温，将维持全速。';
+    if (active() && hot() && !turbo() && snap.percent===100)
+      return '正在按每只风扇的最高转速散热。';
     if (snap.boostLeft && snap.sessionLeft>snap.boostLeft)
       return '到时回到'+(snap.resumeManual?'手动转速':'原智能方案')+'。';
     if (turbo()) return '每只风扇按各自的最高转速运行，到时交还系统。';
@@ -184,6 +188,7 @@
       success?(checkIdle()?'自检通过':'上次自检通过'):done?(['sleep','cancelled'].includes(issue)?'自检中止':'自检未通过'):'准备自检';
     byId('testTime').textContent=run && snap.remaining?'剩余 '+snap.remaining+' 秒':'RPM';
     const tooHot=snap.temp>=65 || snap.thermal!==0;
+    const probeMessage=issue==='hot'?'自检需低于 65 °C 且热状态正常。':messages[issue];
     const available=canControl() && checkIdle() && snap.temp>0 && !tooHot && snap.fans.every(f=>
       f.max-Math.max(f.min,f.rpm,f.target)>=500);
     let status='系统自动调速 · 响应检查最长 15 秒';
@@ -191,12 +196,12 @@
     else if (critical) status=messages[snap.issue];
     else if (!checkIdle()) status='请先结束当前调速。';
     else if (done) status=snap.restored?'已确认恢复系统调速。':'无法确认恢复，请检查风扇并重新启动 Mac。';
-    else if (messages[issue]) status=messages[issue];
+    else if (probeMessage) status=probeMessage;
     else if (!available) status=messages[snap.eligible] || messages[snap.issue] ||
       (tooHot?'请等温度降至 65 °C 以下且热状态正常。':snap.temp<=0?'无法读取温度。':messages.headroom);
     byId('testStatus').textContent=status;
     byId('testStatus').className=success && checkIdle()?'passed':critical || (done && !snap.restored)?'failed':'';
-    byId('testHint').textContent=done && issue!=='ok'?(messages[issue] || '响应检查未完成。'):
+    byId('testHint').textContent=done && issue!=='ok'?(probeMessage || '响应检查未完成。'):
       '请在热状态正常、温度低于 65 °C 时运行。需要本次管理员授权。';
     const btn=byId('startTest');
     caption(btn,run?'取消自检并恢复自动':done?'重新自检':'开始自检');

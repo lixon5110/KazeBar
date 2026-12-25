@@ -52,8 +52,8 @@ static void noWrite(void) {
     int bad[] = {INT_MIN,0,1199,6010,INT_MAX};
     for (size_t i=0;i<sizeof(bad)/sizeof(*bad);++i)
         CHECK(kz_set(&c,(int[]){1300,bad[i]},2)==KZ_INVALID);
-    m.pressure=2; CHECK(kz_set(&c,pair,2)==KZ_HOT);
-    m.pressure=0; put(&m,TEMP_KEY,real(87)); CHECK(kz_set(&c,pair,2)==KZ_HOT);
+    m.pressure=3; CHECK(kz_set(&c,pair,2)==KZ_HOT);
+    m.pressure=0; put(&m,TEMP_KEY,real(128)); CHECK(kz_set(&c,pair,2)==KZ_SENSOR);
     m.missing=TEMP_KEY; m.pressure=-1; CHECK(kz_set(&c,pair,2)==KZ_SENSOR);
     CHECK(!m.writes);
 }
@@ -313,7 +313,88 @@ static void idle_hardware(void) {
     printf("PASS idle hardware: %d changes rejected, 4 updated system floors retained\n",trials);
 }
 
+// Change hardware *after* mode acquisition to exercise the final boundary.
+static bool newer_demand(void *ctx,uint32_t key,const KzValue *v) {
+    bool ok=write_fake(ctx,key,v);
+    if ((key&255)=='d' && v->bytes[0]) {
+        put(ctx,kz_fan_key(0,'A','c'),real(4950));
+        KzValue *demand=look(ctx,kz_fan_key(0,'T','g'));
+        CHECK(kz_encode_rpm(demand,5250));
+    }
+    return ok;
+}
+
+static bool hot_after_first(void *ctx,uint32_t key,const KzValue *v) {
+    bool ok=write_fake(ctx,key,v);
+    if (key==kz_fan_key(0,'T','g')) put(ctx,TEMP_KEY,real(91));
+    return ok;
+}
+
+static bool pressure_after_second(void *ctx,uint32_t key,const KzValue *v) {
+    bool ok=write_fake(ctx,key,v);
+    if (key==kz_fan_key(1,'T','g')) ((Fake *)ctx)->pressure=2;
+    return ok;
+}
+
+static void high_cooling(void) {
+    CHECK(kz_cooling(84,1)==KZ_NORMAL && kz_cooling(85,0)==KZ_RAISE_ONLY);
+    CHECK(kz_cooling(94,1)==KZ_RAISE_ONLY && kz_cooling(95,0)==KZ_FULL_ONLY);
+    CHECK(kz_cooling(49,2)==KZ_FULL_ONLY);
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) {
+        Fake m;
+        KzControl c=fake_open(&m,arm,n);
+        m.mirror=true;
+        put(&m,TEMP_KEY,real(91));
+        for (int i=0;i<n;i++) {
+            int actual=i?5111:4737;
+            put(&m,kz_fan_key(i,'A','c'),arm?real(actual):fixed(actual));
+            put(&m,kz_fan_key(i,'T','g'),arm?real(actual):fixed(actual));
+            put(&m,kz_fan_key(i,'M','n'),arm?real(2317):fixed(2317));
+            put(&m,kz_fan_key(i,'M','x'),arm?real(7826):fixed(7826));
+        }
+        KzSnapshot s;
+        CHECK(kz_scan(&c.bus,&s)==KZ_OK && s.hottest==91 && !m.writes);
+        CHECK(kz_set(&c,(int[]){4500,4500},n)==KZ_OK);
+        CHECK(c.goals[0]==4737 && (n==1 || c.goals[1]==5111));
+        CHECK(kz_set(&c,(int[]){6000,6500},n)==KZ_OK && kz_check(&c,true)==KZ_OK);
+        CHECK(c.goals[0]==6000 && (n==1 || c.goals[1]==6500));
+        int writes=m.writes;
+        CHECK(kz_set(&c,(int[]){4500,5500},n)==KZ_OK && m.writes==writes);
+        CHECK(c.goals[0]==6000 && (n==1 || c.goals[1]==6500));
+        CHECK(kz_set(&c,(int[]){7826,7826},n)==KZ_OK && kz_check(&c,true)==KZ_OK);
+        CHECK(c.goals[0]==7826 && (n==1 || c.goals[1]==7826));
+        CHECK(kz_restore(&c));
+        CHECK(kz_start_probe(&c)==KZ_HOT && !kz_claimed(&c));
+        c=fake_open(&m,arm,n);
+        put(&m,TEMP_KEY,real(91));
+        c.bus.write=newer_demand;
+        CHECK(kz_set(&c,pair,n)==KZ_OK && c.goals[0]==5250);
+        CHECK(kz_restore(&c));
+
+        // The second fan can have a different hardware maximum.
+        for (int mode=0;mode<5;mode++) {
+            c=fake_open(&m,arm,n);
+            m.mirror=true;
+            if (mode==0) put(&m,TEMP_KEY,real(95));
+            if (mode==1) m.pressure=2;
+            if (mode==2) { put(&m,TEMP_KEY,real(91));c.intent=KZ_SMART_CONTROL; }
+            if (mode==3) c.bus.write=hot_after_first;
+            if (mode==4) {
+                put(&m,TEMP_KEY,real(91));
+                if (n==2) c.bus.write=pressure_after_second;
+                else m.pressure=2;
+            }
+            CHECK(kz_set(&c,pair,n)==KZ_OK && kz_check(&c,true)==KZ_OK);
+            for (int i=0;i<n;i++) CHECK(c.goals[i]==(arm?6100:6000)+i);
+            m.pressure=3;
+            CHECK(kz_set(&c,pair,n)==KZ_HOT && !c.active && !kz_claimed(&c));
+        }
+    }
+    puts("PASS hot cooling: 91 C, 4737/5111 to 6000/6500 and 7826, live floor, mixed maxima, late escalation, critical recovery");
+}
+
 int main(void) {
+    high_cooling();
     idle_hardware();
     safety_changes();
     adaptive_limits();

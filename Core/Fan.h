@@ -6,7 +6,9 @@
 #include <stdint.h>
 
 #define KZ_MAX_FANS 10
-#define KZ_LIMIT_C 85
+#define KZ_RAISE_C 85
+#define KZ_FULL_C 95
+#define KZ_MAX_TEMP_C 127
 #define KZ_PROBE_LIMIT_C 65
 #define KZ_MAX_RPM 16383
 #define KZ_KEY(a,b,c,d) ((uint32_t)(a)<<24 | (uint32_t)(b)<<16 | (uint32_t)(c)<<8 | (uint32_t)(d))
@@ -65,10 +67,15 @@ typedef struct {
 typedef struct { int32_t low, high; } KzBand;
 int kz_avoid(const KzFan *fan, int rpm, KzBand band);
 
+// For a validated sample only. Critical or invalid readings stop control.
+typedef enum { KZ_NORMAL, KZ_RAISE_ONLY, KZ_FULL_ONLY } KzCooling;
+KzCooling kz_cooling(int temp, int thermal);
+
 typedef enum { KZ_MANUAL_CONTROL, KZ_SMART_CONTROL, KZ_PROBE_CONTROL } KzIntent;
 typedef struct {
     KzBus bus;
     KzIntent intent;
+    KzCooling cooling;  // Strictest constraint observed during this write.
     KzBand bands[KZ_MAX_FANS];
     KzSnapshot initial;
     uint64_t watchedSensors;

@@ -43,7 +43,7 @@ typedef struct {
     bool pending;
     size_t received;
     KzError reason;
-    bool stopping, armed, probing;
+    bool stopping, armed, probing, hotManual;
     KzPlan plan;
     KzSignals signals;
     KzDecision decision;
@@ -169,8 +169,12 @@ static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, u
     if (!control->active) sample=control->initial;
     // A temporary override changes only the output. Keep tracking the
     // underlying load, app exits and cooldown on the original timeline.
+    // Serious system pressure may come from a component outside our
+    // sampled channels. Ask any enabled curve for full cooling as well.
+    int temp=sample.hottest;
+    if (sample.thermal==2 && temp<KZ_RAISE_C) temp=KZ_RAISE_C;
     KzDecision base=link->armed ?
-        kz_policy_step(policy,&link->plan,link->signals,sample.hottest,now) : (KzDecision){0};
+        kz_policy_step(policy,&link->plan,link->signals,temp,now) : (KzDecision){0};
     link->decision=link->boostEnd ? (KzDecision){.profile=KZ_MAXIMUM,.percent=100} : base;
     int percent=(int)link->decision.percent;
     if (!percent) {
@@ -195,6 +199,7 @@ static KzError sample_policy(Link *link, KzControl *control, KzPolicy *policy, u
     if (control->active && memcmp(rpm,control->goals,(size_t)system->count*sizeof(*rpm))==0) return KZ_OK;
     if (!reply(link,KZ_STARTING,KZ_OK,0)) return KZ_DISCONNECTED;
     KzError result=kz_set(control,rpm,system->count);
+    if (!result && control->cooling!=KZ_NORMAL) link->decision.percent=100;
     if (!result && !previous) *settle=link->svc.clockMillis()+KZ_SETTLE_MS;
     return result;
 }
@@ -272,10 +277,39 @@ static KzError apply_manual(Link *l,KzControl *c,uint64_t *settle,uint64_t *last
     }
     KzError reason=kz_set(c,l->base.rpm,(int)l->base.count);
     if (!reason) {
+        l->hotManual=c->cooling!=KZ_NORMAL;
+        memcpy(l->base.rpm,c->goals,sizeof(l->base.rpm));
         *lastApply=l->svc.clockMillis();
         if (rearm) *settle=*lastApply+KZ_SETTLE_MS;
     }
     return reason;
+}
+
+// Preserve an explicit upward target chosen while hot. A low target chosen
+// while cool must never keep a heating machine at that speed. Escalating
+// neither extends the session nor resets a pending stall deadline.
+static KzError sample_manual(Link *l,KzControl *c,uint64_t *settle) {
+    KzSnapshot sample;
+    KzError previous=kz_check_sample(c,true,&sample);
+    if (previous && (previous!=KZ_STALLED || l->svc.clockMillis()>=*settle)) return previous;
+    KzCooling cooling=kz_cooling(sample.hottest,sample.thermal);
+    bool full=cooling==KZ_FULL_ONLY || (cooling==KZ_RAISE_ONLY && !l->hotManual);
+    l->hotManual=cooling!=KZ_NORMAL;
+    if (!full) return KZ_OK;
+    int goals[KZ_MAX_FANS]={0};
+    bool change=false;
+    for (int i=0;i<sample.count;i++) {
+        goals[i]=sample.fans[i].maximum;
+        if (goals[i]!=c->goals[i]) change=true;
+    }
+    if (!change) return KZ_OK;
+    if (!reply(l,KZ_STARTING,KZ_OK,0)) return KZ_DISCONNECTED;
+    KzError err=kz_set(c,goals,sample.count);
+    if (!err) {
+        memcpy(l->base.rpm,c->goals,sizeof(l->base.rpm));
+        if (!previous) *settle=l->svc.clockMillis()+KZ_SETTLE_MS;
+    }
+    return err;
 }
 
 KzError kz_serve(KzService service) {
@@ -322,7 +356,7 @@ KzError kz_serve(KzService service) {
         now=service.clockMillis();
         if ((link.armed || c.active) && now>=nextCheck) {
             KzError reason=link.probing ? sample_probe(&link,&c) :
-                (link.armed || link.boostEnd) ? sample_policy(&link,&c,&policy,&settle) : kz_check(&c,now>=settle);
+                (link.armed || link.boostEnd) ? sample_policy(&link,&c,&policy,&settle) : sample_manual(&link,&c,&settle);
             if (!alive(&link)) break;
             if (reason) { halt(&link,reason); break; }
             if (link.probing && link.probe.passed==((1u<<link.probe.count)-1u)) {

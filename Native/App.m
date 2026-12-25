@@ -109,7 +109,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     NSUserDefaults *_prefs;
     NSTimer *_timer;
     NSTask *_launcher;
-    id _activity;
+    id _activity, _outsideClicks;
     dispatch_queue_t _reader;
     KzHardware _hardware;
     KzSnapshot _snapshot;
@@ -271,6 +271,8 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     BOOL link=[_prefs boolForKey:PrefLink];
     int index=!link && second && _snapshot.count>=2 ? 1 : 0;
     KzRequest updated=_wanted;
+    // The guard can raise a manual target while the panel is hidden.
+    memcpy(updated.rpm,_goals,sizeof(updated.rpm));
     if (!kz_nudge(&_snapshot,updated.rpm,index,step,link)) return;
     _wanted=updated;
     [self submit];
@@ -408,6 +410,28 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     BOOL local=action.targetFrame.mainFrame && [action.request.URL.absoluteString isEqualToString:@"about:blank"];
     handler(local?WKNavigationActionPolicyAllow:WKNavigationActionPolicyCancel);
 }
+- (void)stopWatchingOutsideClicks {
+    if (!_outsideClicks) return;
+    [NSEvent removeMonitor:_outsideClicks];
+    _outsideClicks=nil;
+}
+- (void)dismissForOutsideClick {
+    if (!_panel.visible || _phase==Authorizing || _picking || _terminating ||
+        _panel.attachedSheet || NSApp.modalWindow) return;
+    [self hidePanel];
+}
+- (void)watchOutsideClicks {
+    if (_outsideClicks) return;
+    // A floating panel may never become key (or stay key after clicking
+    // the desktop). AppKit delivers clicks sent to other applications here.
+    // No keystrokes, mouse movement, dragging, or input interception.
+    __weak KazeApp *weakSelf=self;
+    NSEventMask clicks=NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown;
+    _outsideClicks=[NSEvent addGlobalMonitorForEventsMatchingMask:clicks handler:^(NSEvent *event) {
+        (void)event;
+        [weakSelf dismissForOutsideClick];
+    }];
+}
 - (void)showPanel:(id)sender {
     (void)sender;
     if (!_panel) [self makePanel];
@@ -424,6 +448,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     } else [_panel center];
     [NSApp activateIgnoringOtherApps:YES];
     [_panel makeKeyAndOrderFront:nil];
+    [self watchOutsideClicks];
     [self scan:NO];[self render];
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)flag {
@@ -431,13 +456,20 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     [self showPanel:nil];return YES;
 }
 - (void)hidePanel {
-    [_panel orderOut:nil];
+    [self stopWatchingOutsideClicks];
+    if (!_panel.visible || _hideTime) return;
     _hideTime=kz_millis();
+    [_panel orderOut:nil];
     [self refreshStatus];
 }
-- (void)windowDidResignKey:(NSNotification *)notification {
+- (void)applicationDidResignActive:(NSNotification *)notification {
     (void)notification;
-    if (_phase!=Authorizing && !_picking && _panel.visible) [self hidePanel];
+    [self dismissForOutsideClick];
+}
+- (void)windowDidResignKey:(NSNotification *)notification {
+    // An in-app pop-up menu or a click on our own status item can briefly
+    // take key focus. The item's mouse-up action already toggles the panel.
+    if (notification.object==_panel && !NSApp.active) [self dismissForOutsideClick];
 }
 - (BOOL)windowShouldClose:(NSWindow *)window {
     (void)window;[self hidePanel];return NO;
@@ -595,6 +627,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         @"night":@([_prefs boolForKey:PrefNight]),@"start":@([_prefs integerForKey:PrefStart]),
         @"end":@([_prefs integerForKey:PrefEnd]),@"busy":@(_loadGate.high),
         @"temp":@(_snapshot.hottest),@"thermal":@(_snapshot.thermal),
+        @"raiseAt":@(KZ_RAISE_C),@"fullAt":@(KZ_FULL_C),@"maxTemp":@(KZ_MAX_TEMP_C),
         @"eligible":statusName(_snapshot.status),@"issue":statusName(_issue),
         @"visible":@([_prefs boolForKey:PrefVisible]),@"showRPM":@([_prefs boolForKey:PrefRPM]),
         @"linked":@([_prefs boolForKey:PrefLink]),@"duration":@([_prefs integerForKey:PrefDuration]),
@@ -692,6 +725,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 
 - (BOOL)canStartControl {
     return [self hasFreshSample] && !_asleep && !_terminating && !_picking && _phase==Idle &&
+        _snapshot.thermal>=0 && _snapshot.thermal<3 && _snapshot.hottest>0 && _snapshot.hottest<=KZ_MAX_TEMP_C &&
         _snapshot.status==KZ_OK && !kz_translated() &&
         _issue!=KZ_RESTORE && _issue!=KZ_UNCONFIRMED;
 }
@@ -701,7 +735,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     return [self hasFreshSample] && !_asleep && !_terminating && !_picking && !_testing && _peer>=0 &&
         (_phase==Active || _phase==Armed) &&
         (_snapshot.status==KZ_OK || (_phase==Active && _snapshot.status==KZ_IN_USE)) &&
-        _snapshot.thermal>=0 && _snapshot.thermal<2 && _snapshot.hottest>0 && _snapshot.hottest<KZ_LIMIT_C;
+        _snapshot.thermal>=0 && _snapshot.thermal<3 && _snapshot.hottest>0 && _snapshot.hottest<=KZ_MAX_TEMP_C;
 }
 
 - (void)startPreset:(KzProfile)mode seconds:(uint32_t)duration {
@@ -994,6 +1028,13 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             req.rpm[i]=[rpm[i] intValue];
         }
         if (kz_validate(&_snapshot,req.rpm,(int)req.count)!=KZ_OK) { [self report:KZ_INVALID];return; }
+        KzCooling cooling=kz_cooling(_snapshot.hottest,_snapshot.thermal);
+        if (cooling!=KZ_NORMAL) for (int i=0;i<_snapshot.count;i++) {
+            const KzFan *fan=&_snapshot.fans[i];
+            int floor=MAX(fan->target,fan->rpm);
+            if (_phase==Active) floor=MAX(floor,_goals[i]);
+            req.rpm[i]=cooling==KZ_FULL_ONLY ? fan->maximum : MIN(fan->maximum,MAX(floor,req.rpm[i]));
+        }
         _wanted=req;
         _issue=KZ_OK;
         _smart=NO;_matchedApp=nil;_boostLeft=0;
@@ -1115,7 +1156,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
             case KZ_SLEEP: text=@"系统睡眠 · 结束调速";break;
             case KZ_SENSOR: text=@"读数缺失 · 结束调速";break;
             case KZ_STALLED: text=@"转速异常 · 结束调速";break;
-            case KZ_HOT: text=@"温度保护 · 结束调速";break;
+            case KZ_HOT: text=_testing?@"温度或热压力升高 · 自检中止":@"热压力危急 · 交还系统";break;
             case KZ_VERIFY: text=@"目标回读异常 · 结束调速";break;
             case KZ_OK: case KZ_CANCELLED: break;
             default: text=@"控制中止";break;
@@ -1254,6 +1295,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     puts("PASS native quit: released the controller before application termination");
     fflush(stdout);
 #endif
+    [self stopWatchingOutsideClicks];
     [_keys disable];
     [_timer invalidate];
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];

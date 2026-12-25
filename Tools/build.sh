@@ -34,16 +34,18 @@ if [[ "${KAZE_TEST_GUI:-0}" == 1 ]]; then
     test "$arch" = "$(uname -m)"
     mkdir -p "$root/screens" "$root/tests"
     bash Tests/GuardIntegrity.sh
-    # Build two distinct fake devices. Neither test helper links IOKit.
-    for count in 1 2; do
-        echo "Testing $count simulated fans on $arch"
-        xcrun clang "${flags[@]}" -DKAZE_GUARD -DKAZE_TEST_FANS="$count" Tests/MacGuard.c Native/Channel.c Core/Fan.c Core/Session.c Core/Policy.c -o "$root/Test Helper's Guard"
+    # Run normal and 91 C sessions on each layout. No test helper links IOKit.
+    for scenario in 1:0 2:0 1:1 2:1; do
+        count="${scenario%:*}"
+        hot="${scenario#*:}"
+        echo "Testing $count simulated fans on $arch (hot=$hot)"
+        xcrun clang "${flags[@]}" -DKAZE_GUARD -DKAZE_TEST_FANS="$count" -DKAZE_TEST_HOT="$hot" Tests/MacGuard.c Native/Channel.c Core/Fan.c Core/Session.c Core/Policy.c -o "$root/Test Helper's Guard"
         codesign --force --sign - --timestamp=none "$root/Test Helper's Guard"
         python3 Tools/payload.py "$root/tests/PanelPayload.h" "$root/Test Helper's Guard"
-        xcrun clang -I "$root/tests" "${flags[@]}" -DKAZE_SMOKE -DKAZE_TEST_FANS="$count" "${gui[@]}" "${common[@]}" -o "$root/TestPanel"
+        xcrun clang -I "$root/tests" "${flags[@]}" -DKAZE_SMOKE -DKAZE_TEST_FANS="$count" -DKAZE_TEST_HOT="$hot" "${gui[@]}" "${common[@]}" -o "$root/TestPanel"
         codesign --force --sign - --timestamp=none "$root/TestPanel"
         KAZE_SCREEN_DIR="$root/screens" python3 -c 'import subprocess,sys;subprocess.run([sys.argv[1]],timeout=120,check=True)' "$root/TestPanel"
-        osacompile -o "$root/checked-$count.scpt" "$root/auth.applescript"
+        osacompile -o "$root/checked-$count-$hot.scpt" "$root/auth.applescript"
     done
     "$bin/KazeBar" --diagnose || test "$?" -eq 2
 fi

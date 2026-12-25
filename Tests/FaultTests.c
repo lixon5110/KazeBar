@@ -7,7 +7,7 @@ typedef enum { READ, WRITE, THERMAL, WAIT, KINDS } Operation;
 typedef struct {
     Fake hw;
     Device device;
-    int fans, at, fired, steps;
+    int fans, at, fired, steps, temp;
     bool loseAck;
     Operation *trace;
 } Trial;
@@ -46,6 +46,12 @@ static bool write_step(void *ctx,uint32_t key,const KzValue *v) {
             int goal=kz_decode_rpm(v);
             int max=kz_decode_rpm(look(&t->hw,kz_fan_key(fan,'M','x')));
             CHECK(goal>=1200 && goal<=max);
+            if (t->temp>=KZ_FULL_C) CHECK(goal==max);
+            else if (t->temp>=KZ_RAISE_C) {
+                int rpm=kz_decode_rpm(look(&t->hw,kz_fan_key(fan,'A','c')));
+                int target=kz_decode_rpm(look(&t->hw,key));
+                CHECK(goal>=rpm && goal>=target);
+            }
         }
     }
     if (fault && !t->loseAck) return false;
@@ -61,12 +67,19 @@ static bool wait_step(void *ctx,unsigned ms,bool restoring) {
     return pause_fake(&t->hw,ms,restoring);
 }
 
-static int cycle(Device device,int fans,bool probe,int at,bool loseAck,Operation *trace) {
+static int cycle(Device device,int fans,int scenario,int at,bool loseAck,Operation *trace) {
+    bool probe=scenario==1;
     bool apple=device>=DIRECT;
     Trial t={.device=device,.fans=fans,.at=at,.loseAck=loseAck,.trace=trace};
     KzControl c=fake_open(&t.hw,apple,fans);
     c.bus=(KzBus){&t,read_step,write_step,thermal_step,wait_step,apple};
     t.hw.mirror=true;
+    if (scenario>=2) {
+        t.temp=scenario==2?91:95;
+        put(&t.hw,TEMP_KEY,real(t.temp));
+        put(&t.hw,kz_fan_key(0,'A','c'),apple?real(3650):fixed(3650));
+        put(&t.hw,kz_fan_key(0,'T','g'),apple?real(3550):fixed(3550));
+    }
     t.hw.requireTest=device==GLOBAL;
     if (!apple) put(&t.hw,KZ_MASK,word(0xa000));
     KzError err=probe ? kz_start_probe(&c) : kz_set(&c,(int[]){2800,3500},fans);
@@ -99,7 +112,7 @@ static int cycle(Device device,int fans,bool probe,int at,bool loseAck,Operation
 int main(void) {
     int total[KINDS]={0},lost=0;
     Operation trace[CAPACITY];
-    for (Device d=MASK;d<=NO_GLOBAL;d++) for (int n=1;n<=2;n++) for (int p=0;p<=1;p++) {
+    for (Device d=MASK;d<=NO_GLOBAL;d++) for (int n=1;n<=2;n++) for (int p=0;p<4;p++) {
         int length=cycle(d,n,p,0,false,trace);
         for (int i=0;i<length;i++) {
             cycle(d,n,p,i+1,false,NULL);
@@ -110,6 +123,6 @@ int main(void) {
             }
         }
     }
-    printf("PASS I/O fault sweep: 24 paths, %d reads, %d writes, %d lost ACKs, %d thermal events, %d waits\n",
+    printf("PASS I/O fault sweep: 48 paths, %d reads, %d writes, %d lost ACKs, %d thermal events, %d waits\n",
            total[READ],total[WRITE],lost,total[THERMAL],total[WAIT]);
 }

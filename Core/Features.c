@@ -67,6 +67,8 @@ KzAlert kz_monitor(KzMonitor *m,const KzSnapshot *s,bool managed,uint64_t now) {
 bool kz_nudge(const KzSnapshot *s,int32_t goals[KZ_MAX_FANS],int index,int step,bool linked) {
     if (index<0 || index>=s->count || (step!=-1 && step!=1) ||
         kz_validate(s,goals,s->count)!=KZ_OK) return false;
+    KzCooling cooling=kz_cooling(s->hottest,s->thermal);
+    if (cooling==KZ_FULL_ONLY || (cooling==KZ_RAISE_ONLY && step<0)) return false;
     const KzFan *f=&s->fans[index];
     int range=f->maximum-f->minimum;
     if (range<=0) return false;
@@ -74,10 +76,17 @@ bool kz_nudge(const KzSnapshot *s,int32_t goals[KZ_MAX_FANS],int index,int step,
     if (value<f->minimum) value=f->minimum;
     if (value>f->maximum) value=f->maximum;
     if (value==goals[index]) return false;
-    goals[index]=value;
-    if (linked) for (int i=0;i<s->count;i++) {
+    for (int i=0;i<s->count;i++) {
+        if (!linked && i!=index) continue;
         const KzFan *other=&s->fans[i];
-        goals[i]=other->minimum+((value-f->minimum)*(other->maximum-other->minimum)+range/2)/range;
+        int rpm=other->minimum+((value-f->minimum)*(other->maximum-other->minimum)+range/2)/range;
+        if (cooling==KZ_RAISE_ONLY) {
+            if (rpm<goals[i]) rpm=goals[i];
+            if (rpm<other->target) rpm=other->target;
+            if (rpm<other->rpm) rpm=other->rpm;
+            if (rpm>other->maximum) rpm=other->maximum;
+        }
+        goals[i]=rpm;
     }
     return true;
 }

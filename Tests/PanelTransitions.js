@@ -20,7 +20,7 @@
         rpm:choose([0,1250,2300,4800,-1,2800,2700,2000,3200]),target:f.target+50*(i%6)})),
       eligible:count?choose(['ok','ok','ok','ok','ok','sensor','readOnly','inUse','hot','inUse','ok']):
         choose(['offline','preparing','fanless']),
-      temp:choose([-1,39,56,77,84,85,89,64,65]),thermal:choose([-1,0,0,0,0,1,2,3,0]),
+      temp:choose([-1,39,56,77,84,85,91,94,95,105,128,64,65]),thermal:choose([-1,0,0,0,0,1,2,3,0]),
       linked:!!(i%2),preset:smart?choose(['rules','balanced','maximum','performance','balanced']):'',
       boostLeft:0,remaining:i%400};
     if (state.preset==='maximum') state.boostLeft=70;
@@ -39,7 +39,7 @@
     check(document.querySelectorAll('.dial').length===count,'Dial count');
     check(document.querySelectorAll('#rows .number').length===count,'Input count');
     if (!count || testing || ['starting','authorizing','ending'].includes(phase) ||
-        state.thermal<0 || state.thermal>=2 || state.temp>=85 || state.temp<=0 ||
+        state.thermal<0 || state.thermal>=3 || state.temp>127 || state.temp<=0 ||
         state.fans.some(f=>f.rpm<0) || ['restore','unconfirmed'].includes(issue) ||
         !(state.eligible==='ok' || (phase==='active' && state.eligible==='inUse'))) {
       check(id('apply').disabled && id('manualBtn').disabled &&
@@ -56,6 +56,10 @@
       const rpm=window.sent.at(-1).rpm;
       check(rpm.length===count && rpm.every((v,j)=>Number.isInteger(v) &&
         v>=state.fans[j].min && v<=state.fans[j].max),'RPM bounds');
+      if (state.thermal===2 || state.temp>=95)
+        check(rpm.every((v,j)=>v===state.fans[j].max),'Full cooling required');
+      else if (state.temp>=85)
+        check(rpm.every((v,j)=>v>=Math.max(state.fans[j].rpm,state.fans[j].target)),'Hot downshift');
       id('apply').click();
       check(window.sent.length===before+1,'Duplicate request');
       applied++;

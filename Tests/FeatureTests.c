@@ -128,6 +128,15 @@ static void monitoring(void) {
     int32_t goals[KZ_MAX_FANS]={2700,5200};
     CHECK(kz_nudge(&s,goals,1,1,false) && goals[0]==2700 && goals[1]==5250);
     CHECK(kz_nudge(&s,goals,0,-1,true) && goals[0]==2650 && goals[1]==2850);
+    s.hottest=91;
+    goals[1]=5600;
+    CHECK(!kz_nudge(&s,goals,1,-1,false) && goals[1]==5600);
+    CHECK(kz_nudge(&s,goals,0,1,true) && goals[0]==2700 && goals[1]==5600);
+    s.thermal=2;
+    CHECK(!kz_nudge(&s,goals,0,1,true));
+    s.thermal=0;s.hottest=95;
+    CHECK(!kz_nudge(&s,goals,1,1,false));
+    s.hottest=60;goals[0]=2650;
     s.fans[1].maximum=7400;
     CHECK(kz_nudge(&s,goals,0,1,true) && goals[1]==3200);
     goals[0]=6190;

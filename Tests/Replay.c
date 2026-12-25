@@ -40,6 +40,12 @@ int main(int argc,char **argv) {
             int goals[KZ_MAX_FANS]={0};
             for (int j=0;j<s.count;j++) goals[j]=(s.fans[j].minimum+s.fans[j].maximum)/2;
             CHECK(kz_set(&c,goals,s.count)==KZ_OK);
+            for (int j=0;j<s.count;j++) {
+                const KzFan *fan=&s.fans[j];
+                if (s.hottest>=KZ_FULL_C) CHECK(c.goals[j]==fan->maximum);
+                if (s.hottest>=KZ_RAISE_C && c.goals[j]<fan->maximum)
+                    CHECK(c.goals[j]>=fan->rpm && c.goals[j]>=fan->target);
+            }
             CHECK(kz_restore(&c));
         }
         hw=capture;

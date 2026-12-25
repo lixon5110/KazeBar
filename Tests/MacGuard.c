@@ -33,7 +33,17 @@ int main(int argc,const char **argv) {
 #endif
     device.bus.delay=delay;
     hw.mirror=true;
-    if (KAZE_TEST_FANS==2) put(&hw,kz_fan_key(1,'M','x'),real(6450));
+    if (KAZE_TEST_HOT) {
+        put(&hw,TEMP_KEY,real(91));
+        for (int i=0;i<KAZE_TEST_FANS;i++) {
+            int rpm=i?5111:4737;
+            bool apple=device.bus.appleSilicon;
+            put(&hw,kz_fan_key(i,'M','n'),apple?real(2317):fixed(2317));
+            put(&hw,kz_fan_key(i,'M','x'),apple?real(7826):fixed(7826));
+            put(&hw,kz_fan_key(i,'T','g'),apple?real(rpm):fixed(rpm));
+            put(&hw,kz_fan_key(i,'A','c'),apple?real(rpm):fixed(rpm));
+        }
+    } else if (KAZE_TEST_FANS==2) put(&hw,kz_fan_key(1,'M','x'),real(6450));
     CHECK(kz_announce(fd,KZ_OK));
     KzError reason=kz_serve((KzService){fd,device.bus,ticks,&stop});
     if (device.bus.appleSilicon) CHECK(!look(&hw,KZ_TEST)->bytes[0]);

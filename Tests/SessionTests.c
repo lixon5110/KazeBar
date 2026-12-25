@@ -9,7 +9,11 @@
 #include <unistd.h>
 
 static _Atomic uint64_t now;
-static _Atomic int sensor, secondary, stuckFan;
+static _Atomic int sensor, secondary, stuckFan, pressure;
+static int read_pressure(void *ctx) {
+    (void)ctx;
+    return atomic_load(&pressure);
+}
 // Simulate a blocked controller call returning after the heartbeat deadline
 // or immediately after the user has cancelled in the GUI.
 static _Atomic int delayedCount, lateTargets;
@@ -89,6 +93,8 @@ static void start_bus(Harness *h, bool arm, int n, bool mirror, bool writable) {
     atomic_store(&stuckFan,-1);
     atomic_store(&reported[0],-1); atomic_store(&reported[1],-1);
     atomic_store(&nearMax,false); atomic_store(&blockRelease,false);
+    atomic_store(&pressure,0);
+    h->service.hardware.thermal=read_pressure;
     h->service.hardware.read=read_temperature;
     h->service.hardware.write=writable?write_control:NULL;
     CHECK(!pthread_create(&h->thread,NULL,serve,h));
@@ -197,7 +203,8 @@ static void run_policy(Harness *h,bool arm,int n,bool curve) {
     expect(h,KZ_STARTING);
     expect(h,KZ_ACTIVE);
     policy_ping(h,85,true);
-    end(h,KZ_HOT);
+    CHECK(expect(h,KZ_ACTIVE).decision.percent==100);
+    action(h,KZ_STOP);end(h,KZ_OK);
     for (int i=0;i<n;i++) {
         int peak=arm?6100+i:6000+i;
         CHECK(kz_decode_rpm(look(&h->fake,kz_fan_key(i,'A','c')))==peak);
@@ -568,7 +575,11 @@ static void switches(Harness *h,bool arm,int n) {
 
     start(h,arm,n,true); apply(h,n);
     change(h,boost,KZ_ACTIVE);
-    policy_ping(h,85,false);end(h,KZ_HOT);
+    policy_ping(h,85,false);
+    CHECK(expect(h,KZ_ACTIVE).decision.percent==100);
+    r=change(h,resume,KZ_ACTIVE);
+    CHECK(!r.boostLeft && r.goals[0]==(arm?6100:6000));
+    action(h,KZ_STOP);end(h,KZ_OK);
 
     start(h,arm,n,true);
     start_probe(h);expect(h,KZ_ACTIVE);
@@ -594,6 +605,94 @@ static void switches(Harness *h,bool arm,int n) {
     atomic_fetch_add(&now,1100);
     r=change(h,manual,KZ_ACTIVE); CHECK(r.secondsLeft==59);
     action(h,KZ_STOP);end(h,KZ_OK);
+}
+
+static void hot_sessions(Harness *h,bool arm,int n) {
+    int peak=arm?6100:6000;
+    KzRequest manual=make_request(n);
+    manual.serial=1;
+    KzRequest turbo={.protocol=KZ_PROTOCOL,.action=KZ_TURBO,.seconds=60,.serial=2};
+    KzRequest smart={.protocol=KZ_PROTOCOL,.action=KZ_ARM,.seconds=300,.serial=3,
+        .plan={.flags=KZ_CURVE,.profile=KZ_BALANCED,.curve=kz_default_curve()}};
+    // High from the start: keep explicit upward edits and reject decreases.
+    start(h,arm,n,true);
+    atomic_store(&sensor,91);
+    manual.rpm[0]=5200;
+    manual.rpm[1]=5500;
+    KzReply r=change(h,manual,KZ_ACTIVE);
+    CHECK(r.goals[0]==5200 && (n==1 || r.goals[1]==5500));
+    policy_ping(h,94,false);
+    r=expect(h,KZ_ACTIVE);
+    CHECK(r.goals[0]==5200 && (n==1 || r.goals[1]==5500));
+    r=change(h,make_request(n),KZ_ACTIVE);
+    CHECK(r.goals[0]==5200 && (n==1 || r.goals[1]==5500));
+    policy_ping(h,95,false);
+    expect(h,KZ_STARTING);
+    r=expect(h,KZ_ACTIVE);
+    CHECK(r.goals[0]==peak && (n==1 || r.goals[1]==peak+1) && r.secondsLeft==298);
+    atomic_store(&pressure,3);
+    policy_ping(h,95,false);
+    end(h,KZ_HOT);
+
+    // Entering the high band with a low fixed target forces maximum.
+    start(h,arm,n,true);
+    apply(h,n);
+    policy_ping(h,84,false);
+    CHECK(expect(h,KZ_ACTIVE).goals[0]==2500);
+    policy_ping(h,85,false);
+    expect(h,KZ_STARTING);
+    r=expect(h,KZ_ACTIVE);
+    CHECK(r.goals[0]==peak && (n==1 || r.goals[1]==peak+1));
+    policy_ping(h,60,false);
+    CHECK(expect(h,KZ_ACTIVE).goals[0]==peak);
+    r=change(h,make_request(n),KZ_ACTIVE);
+    CHECK(r.goals[0]==2500 && r.secondsLeft<300);
+    action(h,KZ_STOP);end(h,KZ_OK);
+
+    // Pressure can be high even with an apparently cool CPU.
+    start(h,arm,n,true);
+    atomic_store(&pressure,2);
+    r=change(h,smart,KZ_ACTIVE);
+    CHECK(r.decision.percent==100 && r.goals[0]==peak);
+    r=change(h,manual,KZ_ACTIVE);
+    CHECK(r.goals[0]==peak);
+    atomic_store(&pressure,3);
+    policy_ping(h,60,false);
+    end(h,KZ_HOT);
+
+    // Standby and explicit macOS rules stay passive. A matching app,
+    // a selected preset and a standalone turbo all work at 91 C.
+    start(h,arm,n,true);
+    atomic_store(&sensor,91);
+    smart.plan.flags=0;
+    r=change(h,smart,KZ_ARMED);
+    CHECK(!r.goals[0] && !r.decision.percent);
+    smart.signals.app=KZ_SYSTEM;
+    r=change(h,smart,KZ_ARMED);
+    CHECK(!r.goals[0] && !r.decision.percent);
+    policy_ping(h,91,true);
+    expect(h,KZ_STARTING);
+    r=expect(h,KZ_ACTIVE);
+    CHECK(r.goals[0]==peak && r.decision.percent==100);
+    smart.signals.app=KZ_NONE;smart.plan.flags=KZ_CURVE;
+    r=change(h,smart,KZ_ACTIVE);
+    CHECK(r.goals[0]==peak && r.decision.percent==100);
+    policy_ping(h,0,false);end(h,KZ_SENSOR);
+
+    start(h,arm,n,true);
+    atomic_store(&sensor,91);
+    r=change(h,turbo,KZ_ACTIVE);
+    CHECK(r.secondsLeft==60 && r.goals[0]==peak && r.decision.percent==100);
+    action(h,KZ_STOP);end(h,KZ_OK);
+
+    // Increasing the goal for heat must not hide an already stalled fan.
+    start(h,arm,n,false);
+    apply(h,n);
+    for (int i=0;i<3;i++) {
+        atomic_fetch_add(&now,4000);action(h,KZ_PING);expect(h,KZ_ACTIVE);
+    }
+    policy_ping(h,91,false);expect(h,KZ_STARTING);expect(h,KZ_ACTIVE);
+    atomic_fetch_add(&now,1800);action(h,KZ_PING);end(h,KZ_STALLED);
 }
 
 static void rising_while_settling(Harness *h,bool arm,int n) {
@@ -858,6 +957,8 @@ int main(void) {
     puts("PASS rising demand during initial spin-up: 4 sessions with a fixed stall deadline");
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) live_signals(&h,arm,n);
     puts("PASS live signals: 8 sessions with app changes, cooldown and invalid resume during turbo");
+    for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) hot_sessions(&h,arm,n);
+    puts("PASS hot sessions: 24 cases, manual, rising temperature, turbo, pressure, passive rules, stalls and recovery");
     for (int arm=0;arm<2;arm++) for (int n=1;n<=2;n++) switches(&h,arm,n);
     puts("PASS transitions: 28 sessions, hard deadlines, live plans, nested turbo, resume and fault recovery");
     int cases=0;

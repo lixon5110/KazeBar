@@ -58,14 +58,14 @@ static void mixed_workloads(void) {
         for (int j=0;j<3600;j++) {
             now+=500+draw(1500);
             temp+=(int)draw(9)-4;
-            if (temp>92 || temp<30) temp=31+draw(60);
+            if (temp>106 || temp<30) temp=31+draw(75);
             KzSignals s={.cpu=draw(101),.gpu=draw(101),.app=0,.power=0,.night=draw(2)};
             if (draw(2)) s.power=draw(2)?KZ_PERFORMANCE:KZ_ECO;
             if (draw(4)==0) s.app=draw(5)?(KZ_BALANCED+draw(3)):KZ_SYSTEM;
             CHECK(kz_signals_valid(s));
             KzDecision d=kz_policy_step(&policy,&plan,s,temp,now);
             CHECK(d.percent<=100 && d.delayLeft<=plan.cooldown);
-            if(s.app==KZ_SYSTEM || temp>=KZ_LIMIT_C) CHECK(d.percent==0);
+            if(s.app==KZ_SYSTEM) CHECK(d.percent==0);
             else {
                 CHECK(d.profile==(s.app?s.app:s.night?KZ_ECO:s.power?s.power:plan.profile));
                 if(s.app==KZ_MAXIMUM || temp>=80) CHECK(d.percent==100);

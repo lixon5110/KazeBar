@@ -23,7 +23,7 @@
     byId('previewAt').textContent=p?timeLabel(p[0],true):'等待采样';
     byId('previewTemp').textContent=p?.[1]>0?p[1]+' °C':'—';
     const actual=p?.[first]>=0?p[first]+' RPM':'—';
-    const target=p?.[first+1]>0?p[first+1]+' RPM':p?.[1]>=85?'温度保护':p?.[1]>0?'系统自动':'—';
+    const target=p?.[first+1]>0?p[first+1]+' RPM':p?.[1]>0?'系统自动':'—';
     byId('previewValues').textContent='实测 '+actual+'　模拟 '+target;
   }
   window.kazePreview=points=>{
