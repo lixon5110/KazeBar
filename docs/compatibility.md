@@ -2,7 +2,7 @@
 
 [下载安装包](../README.md#下载)　·　[实机自检步骤](hardware-test.md)　·　[提交兼容性反馈](https://github.com/lixon5110/KazeBar/issues/new?template=compatibility.yml)
 
-KazeBar 0.4.1 Beta 1 需要 macOS 13 或更高版本。架构决定下载安装包的选择。能否调速，还取决于具体机型、系统版本和固件开放的 AppleSMC 接口。
+KazeBar 0.4.2 Beta 1 需要 macOS 13 或更高版本。架构决定下载安装包的选择。能否调速，还取决于具体机型、系统版本和固件开放的 AppleSMC 接口。
 
 ## 实机记录
 
@@ -35,10 +35,10 @@ KazeBar 0.4.1 Beta 1 需要 macOS 13 或更高版本。架构决定下载安装�
 | --- | --- | --- | --- |
 | 0 | 没有风扇 | 1 | `MacBook10,1` |
 | 1 | 模拟调速、恢复与自检通过 | 22 | `MacBook7,1`、`MacBookAir5,2`、`MacBookAir7,2`、`MacBookPro11,1`、`MacBookPro12,1`、`MacBookPro14,1`、`MacBookPro16,3`、`MacBookPro7,1`、`MacBookPro9,2`、`MacPro6,1`、`Macmini7,1`、`Macmini8,1`、`VMware8,5`、`iMac13,1`、`iMac13,2`、`iMac14,3`、`iMac15,1`、`iMac16,1`、`iMac18,1`、`iMac18,3`、`iMac19,1`、`iMac19,2` |
-| 1 | 触发温度保护 | 3 | `MacBookAir6,2`、`MacBookAir8,1`、`MacBookPro5,5` |
+| 1 | 高温下模拟调速、恢复通过，自检触发温度保护 | 3 | `MacBookAir6,2`、`MacBookAir8,1`、`MacBookPro5,5` |
 | 1 | 控制器已被占用 | 1 | `MacBook6,1` |
 | 1 | 模拟调速、恢复通过，自检触发温度保护 | 1 | `MacBookPro8,1` |
 | 2 | 模拟调速、恢复与自检通过 | 10 | `MacBookPro10,2`、`MacBookPro11,4`、`MacBookPro13,2`、`MacBookPro13,3`、`MacBookPro14,2`、`MacBookPro15,1`、`MacBookPro15,2`、`MacBookPro16,1`、`MacBookPro5,3`、`iMacPro1,1` |
-| 2 | 触发温度保护 | 2 | `MacBookPro10,1`、`MacBookPro5,1` |
+| 2 | 高温下模拟调速、恢复通过，自检触发温度保护 | 2 | `MacBookPro10,1`、`MacBookPro5,1` |
 | 3 | 模拟调速、恢复与自检通过 | 1 | `iMac11,2` |
 | 4 | 模拟调速、恢复与自检通过 | 1 | `MacPro7,1` |
