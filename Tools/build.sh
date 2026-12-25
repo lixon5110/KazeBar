@@ -34,6 +34,8 @@ if [[ "${KAZE_TEST_GUI:-0}" == 1 ]]; then
     test "$arch" = "$(uname -m)"
     mkdir -p "$root/screens" "$root/tests"
     bash Tests/GuardIntegrity.sh
+    xcrun clang "${flags[@]}" Tests/FocusPeer.m -framework Cocoa -o "$root/FocusPeer"
+    codesign --force --sign - --timestamp=none "$root/FocusPeer"
     # Run normal and 91 C sessions on each layout. No test helper links IOKit.
     for scenario in 1:0 2:0 1:1 2:1; do
         count="${scenario%:*}"

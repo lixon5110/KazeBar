@@ -152,8 +152,12 @@
 - (void)smokeHot:(int)stage {
     static int tries=0,peer=-1;
     static uint64_t lastReply=0;
+    static NSTask *focusPeer;
     if (++tries>140 || _issue!=KZ_OK) {
         fprintf(stderr,"Hot smoke stopped at stage %d, phase %d, issue %s\n",stage,_phase,kz_error_key(_issue));
+        fprintf(stderr,"AppKit active=%d visible=%d monitor=%d otherRunning=%d otherActive=%d\n",
+            NSApp.active,_panel.visible,_outsideClicks!=nil,focusPeer.running,
+            focusPeer && [NSRunningApplication runningApplicationWithProcessIdentifier:focusPeer.processIdentifier].active);
         exit(80);
     }
     switch (stage) {
@@ -220,18 +224,41 @@
             }
             break;
         case 7:
-            // Have AppKit deliver an actual application deactivation. This
-            // exercises delegate wiring without posting mouse or key events.
+            // Transfer focus to an independent app. Just asking a menu
+            // agent to deactivate leaves it active on some macOS desktops.
             if (NSApp.active && _panel.visible) {
                 if (!_outsideClicks || _phase!=Active || _peer!=peer) exit(97);
-                [NSApp deactivate];
+                focusPeer=[NSTask new];
+                NSString *dir=guardPath().stringByDeletingLastPathComponent;
+                focusPeer.executableURL=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"FocusPeer"]];
+                NSError *error=nil;
+                if (![focusPeer launchAndReturnError:&error]) {
+                    NSLog(@"Cannot launch focus peer: %@",error);
+                    exit(98);
+                }
                 stage=8;
             }
             break;
-        case 8:
-            if (!NSApp.active && !_panel.visible) {
-                if (_outsideClicks || !_hideTime || _phase!=Active || _peer!=peer) exit(98);
-                printf("PASS native AppKit deactivation: %d fans, hidden panel and live session\n",KAZE_TEST_FANS);
+        case 8: {
+            if (!focusPeer.running) {
+                fprintf(stderr,"Focus peer quit before the panel closed, active=%d visible=%d monitor=%d\n",
+                    NSApp.active,_panel.visible,_outsideClicks!=nil);
+                exit(99);
+            }
+            NSRunningApplication *other=[NSRunningApplication runningApplicationWithProcessIdentifier:focusPeer.processIdentifier];
+            if (NSApp.active && other.finishedLaunching && !other.active)
+                [other activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+            if (other.active && !NSApp.active && !_panel.visible) {
+                if (_outsideClicks || !_hideTime || _phase!=Active || _peer!=peer) exit(100);
+                printf("PASS native AppKit deactivation: %d fans, second app active, panel hidden, live session\n",KAZE_TEST_FANS);
+                [focusPeer terminate];
+                stage=9;
+            }
+            break;
+        }
+        case 9:
+            if (!focusPeer.running) {
+                focusPeer=nil;
                 [self showPanel:nil];
                 [_web evaluateJavaScript:@"document.getElementById('closeBtn').click()" completionHandler:nil];
                 stage=3;
