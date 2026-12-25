@@ -8,18 +8,7 @@
 
 ## 下载
 
-**macOS 13 或更高版本**　·　[0.4.2 Beta 1 发布说明](https://github.com/lixon5110/KazeBar/releases/tag/v0.4.2-beta.1)　·　[SHA-256 校验值](https://github.com/lixon5110/KazeBar/releases/download/v0.4.2-beta.1/SHA256SUMS.txt)
-
-打开 ** → 关于本机**，根据“芯片”或“处理器”选择安装包。单风扇与双风扇共用同一版，打开后自动识别。
-
-| 关于本机显示 | 下载 DMG |
-| --- | --- |
-| **芯片** 为 Apple M 系列 | [**Apple 芯片版 · ARM64**](https://github.com/lixon5110/KazeBar/releases/download/v0.4.2-beta.1/KazeBar-0.4.2-Apple-Silicon-arm64.dmg) |
-| **处理器** 为 Intel | [**Intel 版 · x86_64**](https://github.com/lixon5110/KazeBar/releases/download/v0.4.2-beta.1/KazeBar-0.4.2-Intel-x86_64.dmg) |
-
-> **公开测试版**　两版都已在 macOS 上构建并从 DMG 启动。调速和恢复通过了模拟控制器测试，尚未在实体单风扇、双风扇 Mac 上验证。部分机型只允许查看数据。[查看机型兼容性](docs/compatibility.md)。没有内置风扇的 Mac（如 Apple 芯片版 MacBook Air）无需安装。
-
-**0.4.2 新版**　91 °C 时也能直接点 **全速散热**，或把每只风扇调得更快。点桌面或其他窗口会收起面板，右上角的 × 仍然保留。后台调速和倒计时继续运行。[查看测试记录](docs/verification.md)
+> **暂缓安装 0.4.2 Beta 1**　输入无效 RPM 后点灰色按钮，可能误提交此前的目标。修复版正在验证，建议先退出此版。若已在调速，先点“恢复自动”并核对接管状态。[查看说明](https://github.com/lixon5110/KazeBar/releases/tag/v0.4.2-beta.1)
 
 ## 安装
 
