@@ -29,8 +29,8 @@ body:
   - type: input
     id: versions
     attributes:
-      label: macOS 和 KazeBar 版本
-      placeholder: macOS 15.x · KazeBar 0.4.4 Beta 1
+      label: macOS 版本、KazeBar 版本及语言
+      placeholder: macOS 15.x · KazeBar 0.5.0 Beta 1 · 中文版
     validations:
       required: true
   - type: dropdown

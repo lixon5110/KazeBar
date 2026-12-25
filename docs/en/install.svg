@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="560" height="188" viewBox="0 0 560 188" role="img" aria-labelledby="title desc">
+  <title id="title">Install KazeBar</title>
+  <desc id="desc">Open the DMG and drag KazeBar into the Applications folder on the right.</desc>
+  <defs>
+    <linearGradient id="folder" x2="0" y2="1">
+      <stop stop-color="#91d2f6"/>
+      <stop offset="1" stop-color="#57ace5"/>
+    </linearGradient>
+    <path id="fin" d="M46 40C32 32 30 16 42 10c7-3.5 19-2.5 25 1.5 4 2.7 4.5 7 .5 10.5C59 30 56 33 54 40a12 12 0 0 0-8 0Z"/>
+  </defs>
+  <rect x=".5" y=".5" width="559" height="187" rx="15" fill="#f6f8f7" stroke="#e1e7e4"/>
+  <g transform="translate(84.5 23.5) scale(.1025390625)">
+    <path fill="#14786a" d="M512 100C690 100 779 100 847 168C924 245 924 334 924 512S924 779 856 847C779 924 690 924 512 924S245 924 177 856C100 779 100 690 100 512S100 245 168 177C245 100 334 100 512 100Z"/>
+    <g transform="translate(162 162) scale(7)" fill="#f6fbf8">
+      <use xlink:href="#fin"/>
+      <use xlink:href="#fin" transform="rotate(90 50 50)"/>
+      <use xlink:href="#fin" transform="rotate(180 50 50)"/>
+      <use xlink:href="#fin" transform="rotate(270 50 50)"/>
+      <circle cx="50" cy="50" r="6.2"/>
+    </g>
+  </g>
+  <path d="M246 76h68m-16-16 16 16-16 16" stroke="#14786a" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(373 37)">
+    <path fill="#49a5db" d="M0 12Q0 3 9 3h23c9 0 11 9 18 9h41q9 0 9 9v48H0Z"/>
+    <rect x="2" y="19" width="96" height="54" rx="7" fill="#d5effc"/>
+    <rect y="22" width="100" height="59" rx="8" fill="url(#folder)"/>
+    <path d="M35 65l17-30m-4 0 17 30M31 56h38" stroke="#3287c2" stroke-width="5.2" fill="none" stroke-linecap="round"/>
+  </g>
+  <g fill="#19231f" text-anchor="middle" font-size="15" font-weight="500" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans CJK SC', sans-serif">
+    <text x="137" y="149">KazeBar</text>
+    <text x="423" y="149">Applications</text>
+  </g>
+</svg>

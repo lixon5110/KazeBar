@@ -1,0 +1,85 @@
+name: Mac fan compatibility report
+description: Share monitoring, fan response and recovery results from a physical Mac.
+title: "[Compatibility] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report and your GitHub username will be public.
+        Read the [physical Mac test guide](https://github.com/lixon5110/KazeBar/blob/main/docs/en/hardware-test.md) first.
+        Monitoring results alone are welcome. Do not force control, repeat authorization attempts or disable security protections to submit a report.
+        If recovery is unconfirmed, stop heavy work and restart the Mac first.
+  - type: input
+    id: model
+    attributes:
+      label: Mac model identifier
+      description: Copy this from the test results or System Information → Hardware. Omit serial numbers and hardware UUIDs.
+      placeholder: MacBookPro18,4
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Chip architecture
+      options:
+        - Apple silicon (arm64)
+        - Intel (x86_64)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: macOS version, KazeBar version and language
+      placeholder: macOS 15.x · KazeBar 0.5.0 Beta 1 · English
+    validations:
+      required: true
+  - type: dropdown
+    id: fans
+    attributes:
+      label: Physical fan count
+      options:
+        - One
+        - Two
+        - Three or more
+        - Fanless
+        - Unknown
+    validations:
+      required: true
+  - type: dropdown
+    id: response
+    attributes:
+      label: Measured fan response
+      options:
+        - Monitoring only or Fan Test unavailable
+        - All fans passed
+        - Some fans passed
+        - No fans passed
+        - Cancelled or uncertain
+    validations:
+      required: true
+  - type: dropdown
+    id: recovery
+    attributes:
+      label: Automatic control after the test
+      options:
+        - Never took control
+        - Confirmed
+        - Unconfirmed or error
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Readings or error messages
+      description: Paste Settings → Fan Test → Copy results. For monitoring only, include the detected fan count, readings and panel message.
+      placeholder: Initial RPM, target and two latest readings per fan, plus recovery status.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before posting
+      options:
+        - label: I removed serial numbers, usernames, passwords, personal file paths and other private details.
+          required: true

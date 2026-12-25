@@ -1,171 +1,175 @@
-<p align="center"><img src="docs/icon.png" width="84" alt="KazeBar 四叶风扇图标"></p>
-<h1 align="center">KazeBar · 风栖</h1>
-<p align="center">在 Mac 菜单栏看温度、调转速。自动识别单、双风扇，不占用 Dock。</p>
+**English** · [中文版](README.zh-CN.md)
+
+<p align="center"><img src="docs/icon.png" width="84" alt="KazeBar fan icon"></p>
+<h1 align="center">KazeBar</h1>
+<p align="center">Watch temperatures and control your Mac’s fans from the menu bar.<br>Detects one or two fans automatically and stays out of the Dock.</p>
 
 <p align="center">
-  <a href="#安装">安装</a>　·　<a href="#软件截图">截图</a>　·　<a href="#快速上手">快速上手</a>　·　<a href="#打开某个应用时自动全速">应用自动全速</a>　·　<a href="#第一次调速前">风扇自检</a>
+  <a href="#install">Install</a> · <a href="#screenshots">Screenshots</a> · <a href="#quick-start">Quick start</a> · <a href="#run-at-full-speed-when-an-app-opens">App rules</a> · <a href="#before-your-first-session">Fan test</a>
 </p>
 
-## 下载
+## Download
 
-**macOS 13 或更高版本**　·　[0.4.4 Beta 1 发布说明](https://github.com/lixon5110/KazeBar/releases/tag/v0.4.4-beta.1)　·　[SHA-256 校验值](https://github.com/lixon5110/KazeBar/releases/download/v0.4.4-beta.1/SHA256SUMS.txt)
+**macOS 13 or later** · [0.5.0 Beta 1 release notes](https://github.com/lixon5110/KazeBar/releases/tag/v0.5.0-beta.1) · [SHA-256 checksums](https://github.com/lixon5110/KazeBar/releases/download/v0.5.0-beta.1/SHA256SUMS.txt) · [All releases](https://github.com/lixon5110/KazeBar/releases)
 
-打开 ** → 关于本机**，根据“芯片”或“处理器”选择安装包。单风扇与双风扇共用同一版，打开后自动识别。
+Open **Apple menu → About This Mac**. Find your chip in the table, then choose your language. **Download just one DMG.** Every edition supports both single- and dual-fan layouts.
 
-| 关于本机显示 | 下载 DMG |
-| --- | --- |
-| **芯片** 为 Apple M 系列 | [**Apple 芯片版 · ARM64**](https://github.com/lixon5110/KazeBar/releases/download/v0.4.4-beta.1/KazeBar-0.4.4-Apple-Silicon-arm64.dmg) |
-| **处理器** 为 Intel | [**Intel 版 · x86_64**](https://github.com/lixon5110/KazeBar/releases/download/v0.4.4-beta.1/KazeBar-0.4.4-Intel-x86_64.dmg) |
+| About This Mac | English | 简体中文 |
+| --- | --- | --- |
+| **Chip** says Apple M series | [**Apple silicon · ARM64**](https://github.com/lixon5110/KazeBar/releases/download/v0.5.0-beta.1/KazeBar-0.5.0-English-Apple-Silicon-arm64.dmg) | [Apple 芯片版 · ARM64](https://github.com/lixon5110/KazeBar/releases/download/v0.5.0-beta.1/KazeBar-0.5.0-Chinese-Apple-Silicon-arm64.dmg) |
+| **Processor** says Intel | [**Intel · x86_64**](https://github.com/lixon5110/KazeBar/releases/download/v0.5.0-beta.1/KazeBar-0.5.0-English-Intel-x86_64.dmg) | [Intel 版 · x86_64](https://github.com/lixon5110/KazeBar/releases/download/v0.5.0-beta.1/KazeBar-0.5.0-Chinese-Intel-x86_64.dmg) |
 
-> **公开测试版**　两版都已在 macOS 上构建并从 DMG 启动。调速和恢复通过了模拟控制器测试，尚未在实体单风扇、双风扇 Mac 上验证。部分机型只允许查看数据。[查看机型兼容性](docs/compatibility.md)。没有内置风扇的 Mac（如 Apple 芯片版 MacBook Air）无需安装。
+**New in 0.5.0 Beta 1** — Separate English and Simplified Chinese downloads. Your choice sets the language of the panel, menus, alerts, fan test report and installer. macOS may use the system language for its own dialogs. [See test results](docs/en/verification.md).
 
-**0.4.4 Beta 1**　修复了双风扇联动时往上滚却让另一只风扇降速的问题。手动调速时从低温升到 85 °C，会优先提到全速。退出应用后，如果设了延时散热，温度仍高时会继续按曲线散热。建议旧版用户升级。[查看测试记录](docs/verification.md)
+> **Public beta** — All four DMGs have been mounted and launched on their respective Mac architectures. Speed changes and recovery were tested with simulated fan controllers. Physical single- and dual-fan Macs still need verification. Some models allow monitoring only. [Check compatibility](docs/en/compatibility.md). Fanless Macs, including Apple silicon MacBook Air models, have no internal fans to adjust.
 
-## 安装
+## Install
 
-更新时，先点“恢复自动”，确认系统已接管风扇后，用面板底部的红色按钮退出旧版。首次安装可直接按下图操作。
+**Updating or switching languages?** Click **Restore Auto** (恢复自动), check that macOS has control, then quit using the red button. Both editions install as **KazeBar.app**. Choose **Replace** when prompted and keep one copy. Your existing curves, rules and preferences carry over. Saved profile and app names keep their original spelling.
 
-<p align="center"><img src="docs/install.svg" width="560" alt="安装示意图，将左侧 KazeBar 拖进右侧的应用程序文件夹"></p>
+<p align="center"><img src="docs/en/install.svg" width="560" alt="Drag KazeBar on the left to the Applications folder on the right"></p>
 
-1. 在“下载”文件夹双击 DMG。把左边的 **KazeBar** 拖到右边的 **应用程序（Applications）**。复制完成后推出磁盘映像。
-2. 从“应用程序”打开 KazeBar。点菜单栏的四叶风扇图标展开面板。首次打开只监测，查看温度和转速不需要管理员权限。
-3. 本测试版使用临时签名（ad hoc），尚未取得 Apple Developer ID 签名和公证。若 macOS 无法验证开发者，请先核对来源和校验值。确认信任后，可在“系统设置 → 隐私与安全性”中找到 KazeBar 并点“仍要打开”。若系统报告文件损坏、恶意软件或校验不符，请停止安装。
+1. Open the downloaded DMG. Drag **KazeBar** into **Applications**, wait for the copy to finish and eject the disk image.
+2. Launch KazeBar from **Applications**. Click the four-blade fan in the menu bar. KazeBar starts in monitoring mode. Reading temperatures and RPM requires no admin approval.
+3. This beta is ad hoc signed and has no Apple Developer ID signature or notarization. If macOS cannot verify the developer, check the source and checksum first. If you trust the download, look for **Open Anyway** in **System Settings → Privacy & Security**. Stop if the checksum differs or macOS reports malware or a damaged file.
 
 <details>
-<summary>如何核对 DMG 校验值</summary>
+<summary>Verify a DMG in Terminal</summary>
 
-在“终端”中执行下面的命令，将输出与 [SHA256SUMS.txt](https://github.com/lixon5110/KazeBar/releases/download/v0.4.4-beta.1/SHA256SUMS.txt) 中同名文件的值逐字比对。
+Run this command and compare the full hash with the matching filename in [SHA256SUMS.txt](https://github.com/lixon5110/KazeBar/releases/download/v0.5.0-beta.1/SHA256SUMS.txt).
 
 ```sh
-shasum -a 256 ~/Downloads/KazeBar-0.4.4-*.dmg
+shasum -a 256 ~/Downloads/KazeBar-0.5.0-*.dmg
 ```
 
 </details>
 
-## 软件截图
+## Screenshots
 
-以下 17 张截图来自 macOS 上运行的 KazeBar 0.4.4 测试面板。温度、转速、应用规则和自检结果使用演示数据。点图可查看原图。
+These 17 images come from the English KazeBar 0.5.0 test panel running on macOS. Temperatures, RPM, app rules and fan test results are sample data. Click any image to enlarge it.
 
-### 单风扇与双风扇
-
-<p align="center">
-  <a href="docs/single-light.png"><img src="docs/single-light.png" width="186" alt="浅色单风扇面板，实时转速与手动滑杆"></a>
-  <a href="docs/single-dark.png"><img src="docs/single-dark.png" width="186" alt="深色单风扇面板，手动目标和倒计时"></a>
-  <a href="docs/dual-light.png"><img src="docs/dual-light.png" width="186" alt="浅色双风扇面板，两个独立仪表和联动滑杆"></a>
-  <a href="docs/dual-dark.png"><img src="docs/dual-dark.png" width="186" alt="深色双风扇面板，目标已达和恢复并退出按钮"></a>
-</p>
-
-### 智能调速与历史
+### One fan or two
 
 <p align="center">
-  <a href="docs/rules.png"><img src="docs/rules.png" width="248" alt="智能调速，按应用指定全速或性能模式"></a>
-  <a href="docs/curve.png"><img src="docs/curve.png" width="248" alt="拖动四个温度曲线节点，预览双风扇的目标转速"></a>
-  <a href="docs/history.png"><img src="docs/history.png" width="248" alt="查看温度和两只风扇五分钟内的转速变化"></a>
+  <a href="docs/en/single-light.png"><img src="docs/en/single-light.png" width="186" alt="Single fan with an RPM slider"></a>
+  <a href="docs/en/single-dark.png"><img src="docs/en/single-dark.png" width="186" alt="Single fan in dark mode with a manual target and countdown"></a>
+  <a href="docs/en/dual-light.png"><img src="docs/en/dual-light.png" width="186" alt="Two gauges and linked speed sliders"></a>
+  <a href="docs/en/dual-dark.png"><img src="docs/en/dual-dark.png" width="186" alt="Dual-fan targets reached with Restore and Quit available"></a>
 </p>
 
-### 散热方案、夜间模式与高温提速
+### Smart cooling and history
 
 <p align="center">
-  <a href="docs/profiles.png"><img src="docs/profiles.png" width="186" alt="内置游戏、剪辑、办公与夜间方案，可新建、载入、导入和导出"></a>
-  <a href="docs/quiet.png"><img src="docs/quiet.png" width="186" alt="设置跨午夜的时间段和每只风扇各自需要避开的共振转速"></a>
-  <a href="docs/hot-boost.png"><img src="docs/hot-boost.png" width="186" alt="91 °C 双风扇面板，实测 4737 和 5111 RPM，可上调到各自上限"></a>
-  <a href="docs/boost.png"><img src="docs/boost.png" width="186" alt="临时全速双风扇面板，倒计时结束返回原方案"></a>
+  <a href="docs/en/rules.png"><img src="docs/en/rules.png" width="248" alt="App rules for Final Cut Pro and Blender"></a>
+  <a href="docs/en/curve.png"><img src="docs/en/curve.png" width="248" alt="Four-point fan curve and target speeds for two fans"></a>
+  <a href="docs/en/history.png"><img src="docs/en/history.png" width="248" alt="Five minutes of temperature and fan speed readings"></a>
 </p>
 
-### 曲线模拟、散热事件与快捷键
+### Profiles, night mode and extra cooling
 
 <p align="center">
-  <a href="docs/preview.png"><img src="docs/preview.png" width="248" alt="将近半小时的实测转速与草稿曲线计算的目标逐点对照"></a>
-  <a href="docs/events.png"><img src="docs/events.png" width="248" alt="在事件中查看负载、应用、延时和交还系统的时间与转速"></a>
-  <a href="docs/shortcuts.png"><img src="docs/shortcuts.png" width="248" alt="全局快捷键、菜单栏滚轮微调和异常提醒开关"></a>
+  <a href="docs/en/profiles.png"><img src="docs/en/profiles.png" width="186" alt="Built-in profiles, saved settings and import or export controls"></a>
+  <a href="docs/en/quiet.png"><img src="docs/en/quiet.png" width="186" alt="An overnight schedule and a different noisy RPM range for each fan"></a>
+  <a href="docs/en/hot-boost.png"><img src="docs/en/hot-boost.png" width="186" alt="Full Speed available at 91 °C with sample readings of 4737 and 5111 RPM"></a>
+  <a href="docs/en/boost.png"><img src="docs/en/boost.png" width="186" alt="Timed Boost with a countdown to resume the previous mode"></a>
 </p>
 
-### 设置、自检与无风扇提示
+### Curve preview, events and shortcuts
 
 <p align="center">
-  <a href="docs/settings.png"><img src="docs/settings.png" width="248" alt="菜单栏显示、登录启动与定时恢复设置"></a>
-  <a href="docs/self-test.png"><img src="docs/self-test.png" width="248" alt="双风扇自检示例，逐只对比实测偏差并确认恢复系统调速"></a>
-  <a href="docs/fanless.png"><img src="docs/fanless.png" width="248" alt="没有检测到内置风扇时的提示和重新检测按钮"></a>
+  <a href="docs/en/preview.png"><img src="docs/en/preview.png" width="248" alt="Compare a draft curve against the last 30 minutes of readings"></a>
+  <a href="docs/en/events.png"><img src="docs/en/events.png" width="248" alt="Cooling events with times, reasons and fan targets"></a>
+  <a href="docs/en/shortcuts.png"><img src="docs/en/shortcuts.png" width="248" alt="Optional global shortcuts, scrolling and warnings"></a>
 </p>
 
-## 快速上手
+### Settings, fan test and fanless Macs
 
-中央数字和绿色弧线显示实测 RPM，圆点标出目标。右上角显示可读取的 CPU 和 GPU 温度中的最高值。
+<p align="center">
+  <a href="docs/en/settings.png"><img src="docs/en/settings.png" width="248" alt="Menu bar content, login and timers"></a>
+  <a href="docs/en/self-test.png"><img src="docs/en/self-test.png" width="248" alt="Example fan test with responses and a recovery check"></a>
+  <a href="docs/en/fanless.png"><img src="docs/en/fanless.png" width="248" alt="Message when no internal fans are detected"></a>
+</p>
 
-**点桌面或其他窗口就能收起面板**，右上角的 **×** 也能收起。调速和倒计时继续运行，点菜单栏图标可以重新打开。要结束调速，点 **恢复自动**。
+## Quick start
 
-**想让风扇更早提速**，选 **性能**。按默认曲线，48 °C 开始提速，71 °C 请求全速。想立即降温，点 **极速 3分**。在 91 °C 等高温下，还可以直接点 **全速散热**，使用底部显示的手动时长。只打开面板不会更改转速。
+The large number and green arc show measured RPM. The dot marks the target. The temperature in the upper right is the highest available CPU or GPU reading.
 
-如果只看到转速、没有调速滑杆，请看下方提示。关闭其他调速工具后点 **重新检测**，这一步只读取数据。若仍显示“仅监测”，请让 macOS 继续调速。
+**Click anywhere outside the panel to hide it.** The **×** button and **Esc** also hide the main panel. Cooling and the countdown continue. Click the menu bar icon to reopen the panel, or choose **Restore Auto** to end the session.
 
-| 模式 | 怎么用 |
+**Want the fans to spin up sooner?** Try **Performance**. With the default curve, it starts at 48 °C and requests full speed at 71 °C. For a short burst, click **Boost 3m**. At high temperatures such as 91 °C you can also choose **Full Speed** for the manual timer shown at the bottom. Opening the panel alone never changes speeds.
+
+If RPM is visible but the sliders are missing, check the message in the panel. Quit other fan control tools and click **Check again** for a read-only scan. Leave macOS in control if KazeBar still says **Monitoring only**.
+
+| Mode | Behavior |
 | --- | --- |
-| **自动** | 由 macOS 调速。点“自动”或“恢复自动”可随时结束本次控制。 |
-| **均衡** | 按温度曲线调节。默认从 55 °C 开始，78 °C 全速，降到 51 °C 后交还系统。 |
-| **性能** | 比均衡提前 7 °C 提速，适合编译、剪辑或游戏。 |
-| **极速** | 每只风扇按自己的最高转速运行。默认 3 分钟，右键菜单栏可直接选 1、3 或 5 分钟。 |
+| **Auto** | macOS controls the fans. Choose Auto or Restore Auto to end a session. |
+| **Balanced** | Follows your fan curve. The default starts at 55 °C, reaches full speed at 78 °C and releases control at 51 °C. |
+| **Performance** | Starts cooling 7 °C earlier than Balanced. Useful for builds, editing and games. |
+| **Boost** | Requests each fan’s maximum RPM for 3 minutes by default. Right-click the menu bar icon to choose 1, 3 or 5 minutes. |
 
-- **手动设置 RPM**　拖动滑杆或输入数字，点“应用转速”。在均衡或性能模式下，先点“切换到手动”，再点“应用手动转速”。双风扇按各自可调范围的相同比例联动，点“已联动”可分开调节。重新联动时，面板按较高的比例对齐，确认应用后才生效。用 ↑ 或 ↓ 可从各自当前的目标微调 50 RPM，按住 Shift 可改为 10 RPM，其他风扇按可调范围换算步长。“已达目标”表示每只风扇的实测转速都接近目标。
-- **输入有误**　“请检查转速”表示有数值未填好。修改红框中的数值，或在框内按回车还原。若按下按钮到松开期间目标发生变化，核对新数值后再点一次。
-- **切换与计时**　齿轮内可选 5、15 或 30 分钟，默认 15 分钟。在本次授权内可直接切换手动、均衡、性能和智能方案。修改转速、切换方案都保留原截止时间。
-- **临时全速**　调速中点“极速”，结束后返回之前的手动目标，或按当时的条件重新计算智能方案。可提前返回。若仍处于高温，返回手动模式时保持全速。若从系统自动开始，或授权先到期，则交还 macOS。
-- **菜单栏和登录**　在齿轮内自由组合图标、温度和最高转速。隐藏后可按 ⌘ 空格搜索 KazeBar 重新打开。登录时启动默认关闭，打开后只启动监测。若显示“前往系统设置批准登录项”，按系统提示操作。
-- **收起与退出**　主面板上按 **Esc** 也能收起。管理员确认和文件选择期间会保留面板。点底部红色退出按钮，或在面板打开时按 ⌘Q，程序会先尝试恢复自动调速。卸载前先关闭登录启动并退出，再把应用移入废纸篓。
+- **Set an RPM.** Drag a slider or enter a number and click **Apply Speed**. From Balanced or Performance, click **Switch to Manual**, edit the values and click **Apply Manual**. **At target** means each measured speed is close to its target.
+- **Adjust two fans.** Linked fans use the same percentage of their individual speed ranges. Click **Linked** to adjust them separately. Relinking aligns the controls to the higher percentage. Click Apply to send the change. Use ↑ or ↓ to step by 50 RPM, or hold Shift for 10 RPM. The other fan moves proportionally when linked.
+- **Correct an entry.** If you see **Check Speed**, fix the highlighted value or press Return in the field to reset it. If a target changes while you press the button, review the new value and click again.
+- **Set a timer.** Choose 5, 15 or 30 minutes in Settings. The default is 15 minutes. Changing speeds or switching between Manual, Balanced, Performance and Smart Cooling preserves the current deadline.
+- **Boost during a session.** When Boost ends, KazeBar resumes your manual targets or recalculates smart cooling for current conditions. Click **End Boost** to resume early. Manual speeds stay at maximum if the Mac is still hot. Boost started from Auto returns control to macOS, as does an expired session.
+- **Menu bar and login.** Combine the icon, temperature and highest RPM in Settings. If you hide the menu item, press ⌘ Space and open KazeBar in Spotlight. **Open at login** is off by default and starts monitoring only. Approve the login item in System Settings if prompted.
+- **Quit or uninstall.** KazeBar keeps the panel open during file selection and authorization. Use the red **Quit** button or press ⌘Q with the panel open to request automatic control before quitting. To uninstall, turn off Open at login, quit and move the app to the Trash.
 
-### 高温时怎么调
+### When your Mac is hot
 
-- **85–94 °C**　点 **全速散热** 使用下方选定的手动时长。也可以先拖滑杆或输入数值，再点 **应用提速**。例如两只风扇实测 4737 和 5111 RPM，若系统目标不高于实测，且上限均为 7826 RPM，联动下限是 5111 RPM。取消联动后可以分别设为 6000 和 6500 RPM。
-- **95 °C 起，或 macOS 报告严重热压力**　只能请求每只风扇各自的最高转速，仍可随时恢复自动。若热压力升至危急级别，助手会停止控制并尝试交还系统。
-- **已经设了较低的固定转速**　温度从 85 °C 以下升到 85 °C 或更高时，自动提到全速。等待授权或调整转速时升温也适用。降温后手动模式保留已提高的目标，直到你重新设置、恢复自动或计时结束。希望降温后自动调低，选 **性能** 或 **均衡**。
-- 以上阈值是 KazeBar 的调速规则。硬件上限由各台 Mac 报告。是否真正提速请看仪表中央的实测值。
+- **85–94 °C.** Click **Full Speed** to use the manual timer, or raise the targets and click **Raise Speed**. For example, two fans read 4737 and 5111 RPM. If both have the same 2317–7826 RPM range and neither system target exceeds its reading, the linked minimum is 5111 RPM. Unlink to request separate targets such as 6000 and 6500 RPM.
+- **95 °C or above, or serious thermal pressure.** Only maximum RPM and Restore Auto are available. At critical thermal pressure, the helper stops control and attempts to hand the fans back to macOS.
+- **Crossing 85 °C with a lower manual target.** KazeBar requests full speed, including while waiting for approval or a speed change. The raised target stays in place after cooling until you change it, restore Auto or the timer ends. Use Performance or Balanced if you want speeds to decrease automatically.
 
-## 打开某个应用时自动全速
+These thresholds are KazeBar’s rules. The Mac reports each fan’s limits. Watch the measured RPM in the center of the dial to confirm a response.
 
-1. 在系统自动模式下，点右上角的曲线图标，选 **添加应用**，从“应用程序”中选取 Blender。
-2. 将条件设成 **运行时**，模式选 **全速**。也能指定性能、均衡或系统自动。
-3. 如果只想按应用调速，关闭基础温度曲线、夜间模式和电源联动。希望退出应用后立即恢复，可将延时散热设为关闭。
-4. 点 **启用智能调速** 并完成管理员确认。已打开的应用也会匹配。收起面板后规则继续运行，到期、停用、睡眠或退出 KazeBar 后停止。
+## Run at full speed when an app opens
 
-| 触发条件 | 使用场景 |
+1. While in Auto, click the curve icon for **Smart Cooling**, then **+ Add app**. Choose an app such as Blender.
+2. Set its trigger to **Running** and mode to **Full speed**. Other choices include Performance, Balanced and System.
+3. To cool only for app rules, turn off Base curve, Night mode and Power source. Set **Cooldown after app rules** to **Off** to give control back immediately when the app closes.
+4. Click **Start Smart Cooling** and approve the session. Already-open apps count. Rules keep working with the panel hidden until you stop control, the timer expires, the Mac sleeps or KazeBar quits.
+
+| Trigger | When it applies |
 | --- | --- |
-| **运行时** | 只要应用运行就生效，适合切到其他窗口后仍在渲染的任务。 |
-| **仅前台** | 只在指定应用位于前台时生效。切到其他窗口时解除匹配。 |
-| **高负载** | 指定应用正在运行，且整机 CPU 或可读的 GPU 负载连续 10 秒达到 70% 时触发。低于 40% 持续 30 秒后解除。其他应用的负载也会计入。 |
+| **Running** | The app is open, including background renders. |
+| **In front** | The app is the frontmost window. Switching apps releases the match. |
+| **High load** | The app is open and total CPU or available GPU load reaches 70% for 10 seconds. The trigger clears below 40% for 30 seconds. Work from other apps counts. |
 
-**优先级**　应用规则优先，其次是夜间模式、电源联动、基础曲线。多个应用同时匹配时，按全速、性能、均衡、系统自动的顺序选择。规则只在本次授权的时间内生效，每次最多 30 分钟。
+App rules take precedence over night mode, power source and the base curve, in that order. When several apps match, KazeBar picks Full speed, Performance, Balanced or System, strongest first. Rules run only during an approved session of up to 30 minutes.
 
-## 保存方案与调整曲线
+## Profiles and curves
 
-- **切换方案**　点左上角的名称，直接启用游戏、剪辑、办公、夜间或自定义方案。只想载入编辑时，到“设置 → 散热方案与导入导出”点“载入”。最多保存 12 个方案，每个方案最多 12 条应用规则。如果切换前没有给设置命名，可以点“恢复上次未命名的设置”。
-- **导入导出**　JSON 文件含当前设置、方案、定时时长、应用名称与标识，分享前请先检查。导入需确认替换，会保留本机的菜单栏、快捷键和登录偏好，保持系统自动调速。建议先导出旧配置。
-- **编辑与模拟**　点“智能调速 → 编辑曲线”，拖动四个节点或用方向键微调。百分比对应每只风扇从最低到最高的可调范围。“模拟 30 分钟”用最近的温度记录回放草稿曲线与共振避让，可逐只对照实测 RPM。模拟不会写入风扇，未计入应用、负载和接管前系统需求，不能预测降温幅度。
-- **升温和降温**　曲线要求提速时立即提高目标。降幅达到 8 个百分点并持续 5 秒后，每次最多调低 12 个百分点。较小的降幅持续 12 秒也会跟进。退出调速和授权到期不受这段等待时间影响。
-- **夜间模式**　“夜间”预设可随时启用。若需按时段切换，在“智能调速 → 夜间模式与共振避让”设置本地时间，支持跨午夜。在已授权的智能调速中，夜间节能曲线比均衡晚 4 °C 起调，80 °C 全速。单独定时不会唤醒电脑或自动授权。
-- **共振避让**　如果一只风扇在 2800–3100 RPM 时有嗡鸣，可单独填入该区间。智能目标落在其中时调到 3150 RPM，最高不超过硬件上限。手动设定和自检不受影响。
-- **智能预冷与电源**　用连续的新读数判断 CPU 或 GPU 负载是否骤升或持续偏高。负载触发或 10 秒内升温至少 10 °C 时提前散热。开启电源联动后，有电池的 Mac 接电时用性能，电池供电时用节能。
-- **延时散热**　最后一条应用规则解除后，可继续散热 30 秒、1 分钟或 2 分钟。即使只开了应用规则，延时期间仍保留温度曲线要求的转速，80 °C 起全速。热压力正常或轻度时，降至 45 °C 提前结束延时。若想在应用退出后继续按温度调速，请启用基础曲线。
+- **Choose a profile.** Click the name at the top left to start Gaming, Editing, Office, Night or a custom profile. To edit without starting, choose **Settings → Profiles, import & export → Load**. Store up to 12 profiles with 12 rules each. Use **Restore previous unsaved settings** to recover the last unnamed setup after switching.
+- **Share settings.** A JSON export includes your current settings, profiles, timers, app names and bundle IDs. Review the file before sharing it. Back up your current setup before importing. Import requires confirmation, keeps your local login, menu bar and shortcut preferences and leaves macOS in control.
+- **Edit and preview.** In **Smart Cooling → Edit curve**, drag any of the four points or use the arrow keys. The percentage maps to each fan’s own range. Choose **Preview 30 min** to compare the draft curve and skipped RPM ranges with recent readings for each fan. Preview never writes a speed. It ignores apps, load and prior system demand and cannot predict cooling.
+- **Speed changes.** Curve increases apply immediately. If demand drops by at least 8 percentage points for 5 seconds, targets fall by up to 12 points per step. Smaller drops take effect after 12 seconds. Stopping the session or reaching its deadline skips this delay.
+- **Night mode.** The Night profile is available at any time. For a schedule, set local start and end times in **Smart Cooling → Night mode & resonance**. The schedule can cross midnight. During Smart Cooling, the night curve starts 4 °C later than Balanced and reaches full speed at 80 °C. A schedule cannot wake your Mac or grant permission.
+- **Skip noisy speeds.** If a fan hums between 2800 and 3100 RPM, enter that range for the fan. Smart Cooling raises targets inside it to 3150 RPM, capped at the hardware maximum. Manual and Fan Test are unaffected.
+- **Pre-cooling and power.** Fresh CPU and GPU readings detect sudden or sustained load. KazeBar can start cooling early on high load or a rise of at least 10 °C in 10 seconds. On laptops, Power source selects Performance when plugged in and Eco on battery.
+- **Cooldown.** After the last app match ends, keep cooling for 30 seconds, 1 minute or 2 minutes. The temperature curve still sets a minimum during cooldown, reaching full speed at 80 °C. Cooldown ends early at 45 °C under normal or fair thermal pressure. Turn on Base curve to continue temperature control after cooldown.
 
-## 菜单栏操作与历史
+## Menu bar controls and history
 
-打开 **设置 → 快捷键、滚轮与提醒**。快捷键和滚轮默认关闭，可分别启用。
+Go to **Settings → Shortcuts, scrolling & alerts**. Shortcuts and scrolling are optional and off by default.
 
-| 操作 | 效果 |
+| Action | Effect |
 | --- | --- |
-| ⌃⌥⌘B / ⌃⌥⌘P | 切换均衡 / 性能 |
-| ⌃⌥⌘T / ⌃⌥⌘R | 限时全速 / 恢复系统调速 |
-| 指向菜单栏图标，滚动一档 | 在已授权的手动模式中微调 50 RPM。联动时其他风扇按各自范围同向微调，已到上限的风扇保持不变 |
-| 独立调节时按住 ⌥ 并滚动 | 微调第二只风扇 |
+| ⌃⌥⌘B / ⌃⌥⌘P | Balanced / Performance |
+| ⌃⌥⌘T / ⌃⌥⌘R | Timed Boost / Restore Auto |
+| Scroll one step over the menu bar icon | Adjust by 50 RPM during an approved manual session. Linked fans move proportionally in the same direction, up to each fan’s limit. |
+| Hold ⌥ and scroll with fans unlinked | Adjust Fan 2. |
 
-**异常提醒**　有散热需求却持续停转、持续偏离目标或两只风扇相对各自目标的响应差异过大时，菜单栏显示 **!**，面板说明原因。低温下按需停转、两只风扇额定转速不同都很常见。关闭提醒不会关闭保护机制。
+**Alerts.** A **!** in the menu bar flags a persistent stall under cooling demand, a missed target or an uneven response between fans. Open the panel for details. A stopped fan at low temperature or two different maximum speeds can be normal. Turning off alerts keeps safety checks active.
 
-**历史记录**　点右上角的时钟，查看最近 5 分钟、30 分钟或 1 小时的温度与转速。点散热事件可跳到对应时间，查看提速、降速或交还系统的原因。大约每 5 秒采样一次，只在本机内存中保留，退出即清空。
+**History.** Click the clock to view the last 5 minutes, 30 minutes or 1 hour of temperature and speed readings. Select a cooling event to see when and why the targets changed or macOS resumed control. Samples are taken about every 5 seconds, held in local memory and cleared on quit.
 
-## 第一次调速前
+## Before your first session
 
-建议在低负载下打开 **设置 → 风扇自检**。自检需要热状态正常、温度低于 65 °C 且每只风扇都有可提速余量。助手短暂提高目标，连续读取实际转速，再核对系统是否已经接管。可随时取消。点“复制结果”会将最近两次采样和恢复结果写入剪贴板，方便自行保存。
+Pause heavy workloads and open **Settings → Fan Test**. The test needs normal thermal pressure, a reading below 65 °C and room to raise every fan. The helper briefly increases targets, checks consecutive RPM samples and verifies that macOS resumed control. You can cancel at any time. **Copy results** copies the last two samples per fan and recovery status to the clipboard.
 
-调速依赖 AppleSMC 的非公开接口。请退出其他调速工具，避免在高负载下压低转速。系统热压力达到危急级别、监测中断、实测转速持续偏离目标或系统即将睡眠时，助手会尝试恢复自动调速。**如提示无法确认恢复，请停止高负载任务并重新启动 Mac。** 关闭警告弹窗后，面板仍会保留提示，已显示的菜单栏图标旁会保留 **!**，本次运行中不能再次接管。
+Fan control relies on private AppleSMC interfaces. Quit other fan utilities first and avoid lowering speeds under load. On critical thermal pressure, lost monitoring, a sustained speed mismatch or sleep, the helper attempts to restore automatic control. **If recovery is unconfirmed, stop heavy workloads and restart your Mac.** The warning stays in the panel and on the visible menu item after you dismiss the dialog. KazeBar blocks further control for that run.
 
-日常查看无需授权。调速和自检需要 macOS 管理员确认。KazeBar 不保存密码，不安装常驻提权服务，不请求辅助功能、输入监控、录屏、通知或完全磁盘访问权限。面板显示时使用 macOS 的鼠标按下事件判断是否点到外面，收起时停止监听。应用规则和采样数据均在本机处理，不会自动上传。
+Monitoring requires no admin approval. Fan control and testing use the macOS authorization dialog. KazeBar never stores your password or installs a persistent privileged service. It requests no Accessibility, Input Monitoring, Screen Recording, Notifications or Full Disk Access permission. While the panel is open it listens for mouse clicks to dismiss the panel. The listener stops when the panel hides. App rules and readings stay on your Mac.
 
-[兼容性记录](docs/compatibility.md)　·　[单风扇和双风扇实机测试](docs/hardware-test.md)　·　[测试范围与源码构建](docs/verification.md)　·　[构建记录](https://github.com/lixon5110/KazeBar/actions/workflows/macos.yml)　·　[反馈问题](https://github.com/lixon5110/KazeBar/issues)
+[Compatibility](docs/en/compatibility.md) · [Physical Mac test guide](docs/en/hardware-test.md) · [Verification and building from source](docs/en/verification.md) · [Builds](https://github.com/lixon5110/KazeBar/actions/workflows/macos.yml) · [Report an issue](https://github.com/lixon5110/KazeBar/issues)

@@ -1,8 +1,8 @@
 # Mac 风扇兼容性
 
-[下载安装包](../README.md#下载)　·　[实机自检步骤](hardware-test.md)　·　[提交兼容性反馈](https://github.com/lixon5110/KazeBar/issues/new?template=compatibility.yml)
+[English](en/compatibility.md)　·　[下载安装包](../README.zh-CN.md#下载)　·　[实机自检步骤](hardware-test.md)　·　[提交兼容性反馈](https://github.com/lixon5110/KazeBar/issues/new?template=compatibility.yml)
 
-KazeBar 0.4.4 Beta 1 需要 macOS 13 或更高版本。架构决定下载安装包的选择。能否调速，还取决于具体机型、系统版本和固件开放的 AppleSMC 接口。
+KazeBar 0.5.0 Beta 1 需要 macOS 13 或更高版本。根据芯片和界面语言选择对应的安装包。能否调速，还取决于具体机型、系统版本和固件开放的 AppleSMC 接口。
 
 ## 实机记录
 
@@ -27,7 +27,7 @@ KazeBar 0.4.4 Beta 1 需要 macOS 13 或更高版本。架构决定下载安装�
 
 ## 已有测试覆盖
 
-两种架构的 macOS 构建都用模拟控制器跑过单风扇和双风扇流程，包括提速、切换、异常中止与恢复。构建机器的真实硬件只做读取。[查看验证范围](verification.md)
+两个语言版本在两种架构的 macOS 上都用模拟控制器跑过单风扇和双风扇流程，包括提速、切换、异常中止与恢复。构建机器的真实硬件只做读取。[查看验证范围](verification.md)
 
 下表来自 [VirtualSMC 的 42 份历史记录](https://github.com/acidanthera/VirtualSMC/tree/ebea72683642b3f15e25f7d6f73c73e29d39222f/Docs/SMCDumps)。回放程序读取原始数据，再模拟写入和响应。表中含旧款 Intel 机型与一份虚拟机记录，部分机型无法运行 macOS 13。这里仅记录解析和保护逻辑的结果，不代表安装或实机调速兼容性。
 
