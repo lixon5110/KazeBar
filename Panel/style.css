@@ -160,7 +160,7 @@ body.has-notice #adjust{padding:8px 0 4px}
 body.has-notice #rows{gap:4px}
 @media(max-height:460px){#gauges{min-height:130px}.dial{max-width:153px}.readout strong{font-size:30px}header,footer{height:45px}#adjust{padding:6px 0}#rows{gap:4px}}
 @media(max-width:335px){:root{--edge:14px}.multi .readout strong{font-size:26px}.durations button{padding:4px 7px}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
 @media(prefers-contrast:more){:root{--dim:var(--ink);--quiet:var(--ink);--rule:var(--ink)}}
 /* Keep the dial and the action row clear of the dividers at the panel size. */
 #gauges:not(.multi){padding-bottom:12px}
@@ -174,6 +174,7 @@ body.has-notice #actions{padding:5px 0 12px}
 :root{--other:#5d74b2}
 @media(prefers-color-scheme:dark){:root{--other:#a4baff}}
 #presets,.periods{flex:none;display:grid;grid-template-columns:repeat(4,1fr);margin:8px 0 0;border-radius:9px}
+html:lang(en) #presets{grid-template-columns:.75fr 1fr 1.25fr 1fr}
 #presets button,.periods button{min-height:26px;padding:2px 4px;font-weight:500;color:var(--dim)}
 #presets button[aria-pressed=true],.periods button[aria-pressed=true]{opacity:1;color:var(--accent);font-weight:600}
 #autoDetail{border-top:1px solid var(--rule);padding:14px 0;flex:none}
@@ -280,6 +281,10 @@ button.bottom{flex:none;margin:auto 0 14px}
 #ruleList .text-btn{padding:4px 2px}
 #ruleList .condition{min-width:75px}
 #ruleList span{min-width:0}
+html:lang(en) #ruleList select{padding-right:21px}
+html:lang(en) #ruleList li span,html:lang(en) #ruleList .text-btn{font-size:12px}
+html:lang(en) #settings .setting{min-height:31px}
+html:lang(en) #settings .nav-row{min-height:27px}
 .nav-row{width:100%;gap:8px}
 #quietBtn{border-top:1px solid var(--rule);border-radius:0;color:var(--accent);margin-top:6px}
 #rulePriority,#busyHelp{font-size:11.5px}

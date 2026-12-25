@@ -2,8 +2,11 @@ CC ?= cc
 CFLAGS ?= -O2
 WARN = -Wall -Wextra -Werror -pedantic
 BUILD = .build
-.PHONY: test core session smc delayed policy ui mac
-test: core session smc delayed policy features stress lock recorder faults
+KAZE_LANGUAGE ?= en
+.PHONY: test core session smc delayed policy ui mac localization
+test: core session smc delayed policy features stress lock recorder faults localization
+localization:
+	python3 Tests/LocalizationTests.py
 core:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Tests/FanTests.c -o $(BUILD)/core
@@ -16,7 +19,7 @@ ui:
 	python3 Tests/PanelTests.py
 	python3 Tests/InteractionTests.py webkit
 mac:
-	bash Tools/build.sh
+	bash Tools/build.sh "$$(uname -m)" "$(KAZE_LANGUAGE)"
 smc:
 	@mkdir -p $(BUILD)
 	$(CC) -std=c11 $(WARN) $(CFLAGS) -I Core Core/Fan.c Core/SMC.c Tests/SMCTests.c -o $(BUILD)/smc

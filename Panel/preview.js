@@ -12,19 +12,19 @@
       if (sample[first+1]>0) targets++;
     }
     graph(previewPlot,[first,first+1],0,Math.max(1000,Math.ceil(peak/1000)*1000),simulation,simX);
-    byId('previewHint').textContent=!simulation.length?'暂无可用采样或风扇范围。':
-      '共 '+simulation.length+' 次采样，其中 '+targets+' 次会请求调速。移动指针或按方向键查看。';
+    byId('previewHint').textContent=!simulation.length?txt.noPreview:
+      fmt(txt.previewHint,simulation.length,targets);
     showPreviewPoint();
   }
   function showPreviewPoint(){
     const first=2+Number(byId('previewFan').value || 0)*2;
     const p=simulation[previewIndex];
     previewPlot.mark(p);
-    byId('previewAt').textContent=p?timeLabel(p[0],true):'等待采样';
+    byId('previewAt').textContent=p?timeLabel(p[0],true):txt.waitingReading;
     byId('previewTemp').textContent=p?.[1]>0?p[1]+' °C':'—';
     const actual=p?.[first]>=0?p[first]+' RPM':'—';
-    const target=p?.[first+1]>0?p[first+1]+' RPM':p?.[1]>0?'系统自动':'—';
-    byId('previewValues').textContent='实测 '+actual+'　模拟 '+target;
+    const target=p?.[first+1]>0?p[first+1]+' RPM':p?.[1]>0?txt.system:'—';
+    byId('previewValues').textContent=fmt(txt.previewValues,actual,target);
   }
   window.kazePreview=points=>{
     if (page!=='previewPage') return;
@@ -33,7 +33,7 @@
     const select=byId('previewFan');
     select.replaceChildren();
     const count=points.length ? Math.floor((points[0].length-2)/2) : snap.fans.length;
-    for (let i=0;i<count;i++) el(select,'option','','风扇 '+(i+1)).value=String(i);
+    for (let i=0;i<count;i++) el(select,'option','',fmt(txt.fanNumber,i+1)).value=String(i);
     select.hidden=count<2;
     plotPreview();
   };

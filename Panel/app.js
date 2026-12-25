@@ -1,5 +1,8 @@
 'use strict';
 (() => {
+  const txt=__STRINGS__;
+  // Replace each numbered argument once. Never interpret user names as markup.
+  const fmt=(message,...values)=>message.replace(/\{(\d+)\}/g,(_,i)=>String(values[i]));
   const byId = id => document.getElementById(id);
   const on = (id, fn) => byId(id).addEventListener('click', fn);
   // In WebKit, replacing the pressed button's text node during a blur or
@@ -15,25 +18,25 @@
     if (bridge) bridge.postMessage({type, ...fields});
   };
   const messages = {
-    offline: '无法读取风扇控制器，请重新检测。如果在虚拟机内运行，系统可能不会提供风扇数据。',
-    fanless: '这台 Mac 报告的内置风扇数量为零，无需手动调速。',
-    readOnly: '控制器没有提供完整的调速信息。当前仅显示可读取的转速。',
-    inUse: '已有其他程序在控制风扇。请先在该程序中恢复自动调速。',
-    invalid: '目标转速超出当前范围，请检查设置后再试。',
-    hot: '系统热压力已达危急级别，风扇交由 macOS 控制。',
-    headroom: '可用转速余量不足 500 RPM，请等风扇降速后再试。',
-    write: '控制器拒绝写入。请确认机型支持调速。',
-    verify: '控制器回读与目标不符，已停止手动调速。',
-    restore: '无法确认已恢复自动调速。请停止高负载任务，重新启动 Mac。',
-    unconfirmed: '控制进程意外中断。请检查风扇状态，无法确认自动调速时请重新启动 Mac。',
-    stalled: '实际转速持续偏离目标，已交还系统控制。',
-    expired: '定时结束，已恢复自动调速。',
-    disconnected: '控制连接中断，已停止手动调速。',
-    cancelled: '已取消操作，未继续手动调速。',
-    sleep: '睡眠前已停止手动调速。',
-    unauthorized: '没有完成管理员授权，风扇设置未更改。',
-    integrity: '调速助手缺失或校验失败。请从发布页重新下载并安装 KazeBar。',
-    sensor: '缺少可靠的温度或转速读数，暂时只能监测。请重新检测。'
+    offline: txt.offline,
+    fanless: txt.fanless,
+    readOnly: txt.readOnly,
+    inUse: txt.inUse,
+    invalid: txt.invalid,
+    hot: txt.hot,
+    headroom: txt.headroom,
+    write: txt.write,
+    verify: txt.verify,
+    restore: txt.restoreFailed,
+    unconfirmed: txt.unconfirmed,
+    stalled: txt.stalled,
+    expired: txt.expired,
+    disconnected: txt.disconnected,
+    cancelled: txt.cancelled,
+    sleep: txt.sleep,
+    unauthorized: txt.unauthorized,
+    integrity: txt.integrity,
+    sensor: txt.sensor
   };
   const clamp = (v,a,b) => Math.max(a, Math.min(b,v));
   const safeFan = f => Number.isInteger(f.min) && Number.isInteger(f.max) &&
@@ -96,7 +99,7 @@
   }
   function makeFan(f,i) {
     const many = snap.fans.length>1;
-    const name = many ? '风扇 '+(i+1) : '风扇';
+    const name = many ? fmt(txt.fanNumber,i+1) : txt.fan;
     const gauge=el(byId('gauges'),'div','dial');
     gauge.setAttribute('role','img');
     const svg=shape(gauge,'svg',{class:'face',viewBox:'0 0 190 166','aria-hidden':'true'});
@@ -111,7 +114,7 @@
     const value=el(gauge,'div','readout');
     const rpm=el(value,'strong');
     el(value,'small','','RPM');
-    el(gauge,'span','caption',many ? name : '实时转速');
+    el(gauge,'span','caption',many ? name : txt.currentRPM);
     el(gauge,'span','limit min','0');
     el(gauge,'span','limit max',f.max>0?f.max:'—');
     const row=el(byId('rows'),'div','adjust-row'+(many?' with-label':''));
@@ -119,14 +122,14 @@
     const control=el(row,'div','range');
     const bar=el(control,'input');
     bar.type='range'; bar.step='1'; bar.min=f.min; bar.max=f.max;
-    bar.setAttribute('aria-label',name+'目标转速');
+    bar.setAttribute('aria-label',fmt(txt.fanTarget,name));
     const bounds=el(control,'div','bounds');
     const lower=el(bounds,'span','',f.min);
     el(bounds,'span','',f.max);
     const num=el(row,'input','number');
     num.type='text'; num.inputMode='numeric'; num.maxLength=5;
     num.spellcheck=false; num.autocomplete='off';
-    num.setAttribute('aria-label',name+'目标转速数值');
+    num.setAttribute('aria-label',fmt(txt.fanValue,name));
     const adjust = e => {
       const delta = {ArrowRight:1,ArrowLeft:-1,ArrowUp:1,ArrowDown:-1}[e.key];
       if (!delta || (e.target === num && ['ArrowLeft','ArrowRight'].includes(e.key))) return;
@@ -190,38 +193,39 @@
     if (active() && !managed()) {
       const synced=snap.fans.length>0 && snap.fans.every(f=>
         f.rpm>0 && f.target>0 && Math.abs(f.target-f.rpm)<=Math.max(120,.05*f.target));
-      byId('phase').textContent=dirty?'手动调速 · 待应用':synced?'手动调速 · 已达目标':'手动调速 · 等待响应';
+      byId('phase').textContent=dirty?txt.manualPending:synced?txt.manualReached:txt.manualWaiting;
     }
     const raising=hot() && canControl() && !locked();
     const maximum=raising && snap.fans.every((f,i)=>targets[i]===f.max);
     const applied=raising && active() && !managed() && !dirty;
     byId('apply').disabled = !canControl() || locked() || invalid || applied;
-    caption(byId('apply'),invalid?'请检查转速':applied?(maximum?'已设全速':'已应用'):maximum?'全速散热':raising?'应用提速':manualPreview?'应用手动转速':({
-      authorizing:'等待授权…', starting:'正在调节…', ending:'正在恢复…', active:'更新转速'
-    })[snap.phase] || '应用转速');
-    byId('apply').title=invalid?'修改红框里的数值，或在输入框按回车还原':active() || snap.phase==='armed'?'保留原定恢复时间':'需要本次调速的管理员授权';
+    caption(byId('apply'),invalid?txt.checkSpeed:applied?(maximum?txt.fullSet:txt.applied):maximum?txt.fullButton:raising?txt.raiseButton:manualPreview?txt.manualButton:({
+      authorizing:txt.awaitingAuth, starting:txt.applying, ending:txt.restoring, active:txt.update
+    })[snap.phase] || txt.apply);
+    byId('apply').title=invalid?txt.invalidTip:active() || snap.phase==='armed'?txt.preserveTimer:txt.approvalNeeded;
     byId('manualBtn').disabled=locked() || !canChange();
     byId('resume').disabled=locked() || !canChange();
     byId('automatic').disabled = !['active','armed','authorizing','starting'].includes(snap.phase);
-    caption(byId('automatic'),['starting','authorizing'].includes(snap.phase)?'取消':'恢复自动');
+    caption(byId('automatic'),['starting','authorizing'].includes(snap.phase)?txt.cancel:txt.restore);
     byId('link').disabled = !canControl() || locked() || invalid;
     byId('link').setAttribute('aria-pressed',String(prefs.linked));
     const link=prefs.linked?'#chain':'#separate';
     if (byId('linkIcon').getAttribute('href')!==link) byId('linkIcon').setAttribute('href',link);
-    caption(byId('linkText'),prefs.linked?'已联动':'独立调节');
-    byId('link').title=prefs.linked?'按各自范围的相同比例调节，点击取消联动':'按较高的转速比例联动，点击应用后更新转速';
+    caption(byId('linkText'),prefs.linked?txt.linked:txt.separate);
+    byId('link').title=prefs.linked?txt.unlinkTip:txt.linkTip;
     const running=active() || managed();
-    byId('quit').title=running?'恢复自动并退出 (⌘Q)':'退出 KazeBar (⌘Q)';
-    caption(byId('quit').querySelector('span'),running?'恢复并退出':'退出');
+    byId('quit').title=running?txt.restoreQuitTip:txt.quitTip;
+    caption(byId('quit').querySelector('span'),running?txt.restoreQuit:txt.quit);
     caption(byId('durationLabel'),running && snap.remaining
-      ? fmtTime(snap.remaining)+(snap.boostLeft && snap.sessionLeft>snap.boostLeft?' 后返回':snap.smart && snap.preset!=='maximum'?' 后停用':' 后恢复')
-      : (prefs.duration/60)+' 分钟后恢复');
+      ? fmt(snap.boostLeft && snap.sessionLeft>snap.boostLeft?txt.timerReturn:
+        snap.smart && snap.preset!=='maximum'?txt.timerStop:txt.timerRestore,fmtTime(snap.remaining))
+      : fmt(txt.duration,prefs.duration/60));
   }
   function renderFans() {
     rows.forEach((r,i)=>{
       const f=snap.fans[i];
       r.rpm.textContent=f.rpm<0?'—':f.rpm;
-      r.gauge.setAttribute('aria-label',r.name+(f.rpm<0?'暂无数据':('实测 '+f.rpm+' RPM')));
+      r.gauge.setAttribute('aria-label',r.name+' · '+(f.rpm<0?txt.noData:(fmt(txt.speedReadout,f.rpm))));
       const t=f.max>0 ? clamp(f.rpm/f.max,0,1) : 0;
       r.live.style.strokeDasharray=(100*t)+' 100';
       r.live.style.visibility=t>0?'visible':'hidden';
@@ -230,7 +234,7 @@
       r.pointer.setAttribute('cx',p[0]);r.pointer.setAttribute('cy',p[1]);
       const showTarget=safeFan(f) && goal>=f.min && (managed() && !manualPreview?active():!byId('adjust').hidden);
       r.pointer.style.display=showTarget?'':'none';
-      r.gauge.title='实测 '+r.rpm.textContent+' RPM'+(showTarget?' · 圆点为目标 '+goal+' RPM':'');
+      r.gauge.title=fmt(txt.speedReadout,r.rpm.textContent)+(showTarget?fmt(txt.speedMarker,goal):'');
       if (!safeFan(f)) {
         r.bar.disabled=r.num.disabled=true;
         r.num.value='';
@@ -238,8 +242,8 @@
       }
       const low=Math.min(editFloors(relativeDraft)[i],targets[i]),fixed=low===f.max;
       r.row.classList.toggle('fixed',fixed);
-      r.lower.textContent=fixed?'全速':low;
-      r.num.title=fixed?'当前仅可全速散热':'输入 '+floors[i]+' 至 '+f.max+' RPM，或用方向键微调';
+      r.lower.textContent=fixed?txt.full:low;
+      r.num.title=fixed?txt.fullOnlyTip:fmt(txt.speedHelp,floors[i],f.max);
       r.bar.min=fixed?f.min:low;
       r.bar.value=targets[i];
       r.bar.style.setProperty('--percent',(fixed?100:(targets[i]-low)/(f.max-low)*100)+'%');
@@ -308,7 +312,7 @@
     }
     byId('monitor').hidden=!n;
     byId('empty').hidden=!!n;
-    byId('build').textContent='KazeBar '+snap.version+' · '+(snap.arch==='arm64'?'Apple 芯片':'Intel');
+    byId('build').textContent='KazeBar '+snap.version+' · '+(snap.arch==='arm64'?txt.appleSilicon:'Intel');
     footer();
     const critical=['unconfirmed','restore'].includes(snap.issue);
     const issue = critical ? snap.issue :
@@ -324,31 +328,31 @@
     byId('link').hidden=n<2;
     if (!n) {
       const key=snap.eligible;
-      byId('emptyTitle').textContent=key==='fanless'?'未检测到内置风扇':key==='preparing'?'正在读取风扇':'暂时无法调速';
-      byId('emptyText').textContent=messages[key] || '正在检测这台 Mac 的风扇配置。';
+      byId('emptyTitle').textContent=key==='fanless'?txt.noFans:key==='preparing'?txt.reading:txt.controlUnavailable;
+      byId('emptyText').textContent=messages[key] || txt.detecting;
       byId('retry').hidden=key==='preparing';
       if (!critical) msg='';
     }
-    const phaseLabels={active:snap.testing?'风扇自检':snap.smart?modeTitle():'手动调速',armed:'智能待命 · 系统自动',
-      authorizing:'等待系统授权',starting:'正在应用',ending:'正在恢复'};
-    const idleLabel=critical?'待检查':snap.eligible==='inUse'?'其他程序控制':['readOnly','sensor'].includes(snap.eligible)?'仅监测':snap.eligible==='hot'?'热压力危急':hot() && canChange()?'系统自动 · 可提速':'系统自动';
+    const phaseLabels={active:snap.testing?txt.test:snap.smart?modeTitle():txt.manual,armed:txt.standby,
+      authorizing:txt.authorizing,starting:txt.starting,ending:txt.ending};
+    const idleLabel=critical?txt.check:snap.eligible==='inUse'?txt.occupied:['readOnly','sensor'].includes(snap.eligible)?txt.monitoring:snap.eligible==='hot'?txt.critical:hot() && canChange()?txt.canRaise:txt.system;
     byId('phase').textContent=phaseLabels[snap.phase]||idleLabel;
     byId('mode').dataset.kind=critical?'error':locked()?'busy':active()?'manual':'idle';
-    byId('degrees').textContent=snap.temp>0?snap.temp+' °C':['热状态正常','轻度热压力','热压力高','热压力严重'][snap.thermal] || '温度未知';
-    if(snap.phase==='authorizing') msg='仅本次调速需要 macOS 管理员确认。不会保存密码。';
+    byId('degrees').textContent=snap.temp>0?snap.temp+' °C':[txt.nominal,txt.fair,txt.serious,txt.criticalThermal][snap.thermal] || txt.tempUnknown;
+    if(snap.phase==='authorizing') msg=txt.authHelp;
     if (issue==='hot' && snap.thermal!==3 && snap.eligible!=='hot')
-      msg=snap.probeIssue==='hot'?'自检需低于 65 °C 且热状态正常。':'上次调速因系统热压力危急而结束。';
-    if (!msg && active() && snap.thermal===3) msg='热压力危急，正在尝试交还系统控制。';
+      msg=snap.probeIssue==='hot'?txt.testTemperature:txt.lastCritical;
+    if (!msg && active() && snap.thermal===3) msg=txt.releasing;
     if (!msg && snap.alert) msg=snap.alert;
     const hint=!msg && hot() && canControl() && !locked();
     if (hint) {
       const atMax=snap.fans.every(f=>f.target>=f.max);
       const linkedMax=prefs.linked && n>1 && snap.fans.some(f=>Math.max(f.rpm,f.target)>=f.max);
-      if (atMax && active()) msg='已设为全速，可随时恢复自动。';
-      else if (atMax) msg='系统目标已达上限，可保持自动或限时全速。';
-      else if (fullOnly()) msg='当前仅可全速散热或交还系统。';
-      else if (linkedMax) msg='联动已达上限，可取消联动单独提速。';
-      else msg='高温时只可提速，可拖动调节或直接全速。';
+      if (atMax && active()) msg=txt.runningMax;
+      else if (atMax) msg=txt.systemMax;
+      else if (fullOnly()) msg=txt.onlyFull;
+      else if (linkedMax) msg=txt.linkedMax;
+      else msg=txt.hotHelp;
     }
     byId('rescan').hidden=!n || critical || !checkIdle() ||
       !['readOnly','offline','sensor','inUse'].includes(issue);

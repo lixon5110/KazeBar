@@ -37,7 +37,7 @@
       }
       if (path) shape(svg,'path',{class:'profile-line '+color,d:path});
     });
-    if (!found) chartText(svg,177,61,'暂无读数','middle');
+    if (!found) chartText(svg,177,61,txt.noReadings,'middle');
     const cursor=shape(svg,'g',{class:'cursor'});
     shape(cursor,'path',{d:'M0 7V110'});
     keys.forEach((key,j)=>shape(cursor,'circle',{r:3.3,class:'sample '+(j%2?'second-line':'')}));
@@ -96,21 +96,21 @@
     const t=row?.[1];
     const latest=shownEvent || (historyIndex===null ? eventData.at(-1) : eventData.filter(e=>e[0]<=(row?.[0] || 0)).at(-1));
     const current=latest?timeLabel(latest[0],true)+'  '+latest[1]:'';
-    byId('lastEvent').textContent=current || '查看散热事件';
-    byId('lastEvent').title=current || '查看散热事件';
+    byId('lastEvent').textContent=current || txt.showEvents;
+    byId('lastEvent').title=current || txt.showEvents;
     byId('historyTemp').textContent=t>0?t+' °C':'—';
     const value=byId('historyRPM');
     value.replaceChildren();
     if (row?.length>2) {
       row.slice(2).forEach((rpm,i)=>{
         const name=el(value,'span',i%2?'rpm-other':'rpm-primary',rpm>=0?rpm:'—');
-        name.title='风扇 '+(i+1);
+        name.title=fmt(txt.fanNumber,i+1);
       });
       el(value,'span','','RPM');
     } else value.textContent='—';
     for (const id of ['tempPlot','rpmPlot']) byId(id).mark(row);
-    byId('historyStatus').textContent=missing?'这个时刻附近没有采样。':!row?'等待采样…':series.length===1?'已记录第一笔数据，正在等待下一次采样。':
-      timeLabel(row[0],true)+(historyIndex===null?'　移动指针查看各时刻读数':'　使用左右键查看相邻读数');
+    byId('historyStatus').textContent=missing?txt.noSample:!row?txt.waitingSample:series.length===1?txt.firstSample:
+      timeLabel(row[0],true)+(historyIndex===null?txt.hoverHistory:txt.browseHistory);
   }
   function hoverHistory(e) {
     if (series.length<2) return;
@@ -156,7 +156,7 @@
       });
     }
     if (eventData.length>eventLimit) {
-      const more=el(el(events,'li'),'button','','查看更早记录');
+      const more=el(el(events,'li'),'button','',txt.earlierEvents);
       more.addEventListener('click',()=>{eventLimit+=80;renderEvents();});
     }
   }

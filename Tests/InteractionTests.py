@@ -4,11 +4,12 @@ import shutil
 import sys
 
 from playwright.sync_api import sync_playwright
-from PanelTests import fixture, bundle
+from PanelTests import fixture, bundle, LANGUAGES
 
 
-def exercise(browser, scheme, n):
-    page=browser.new_page(viewport={'width':360,'height':564}, locale='zh-CN',
+def exercise(browser, scheme, n, language):
+    def label(chinese,english):return english if language=='en' else chinese
+    page=browser.new_page(viewport={'width':360,'height':564}, locale='zh-CN' if language=='en' else 'en-US',
                           color_scheme=scheme, reduced_motion='reduce')
     errors=[]
     page.on('pageerror',lambda error:errors.append(str(error)))
@@ -16,7 +17,8 @@ def exercise(browser, scheme, n):
     page.on('console',lambda c:errors.append(c.text) if c.type=='error' else None)
     page.evaluate("""window.sent=[];Object.defineProperty(window,'webkit',
         {value:{messageHandlers:{kaze:{postMessage:m=>sent.push(m)}}}})""")
-    page.set_content(bundle())
+    page.set_content(bundle(language))
+    assert page.locator('html').get_attribute('lang')==language
     page.set_default_timeout(4800)
     names=['游戏','办公','剪辑','夜间','<b>风栖</b>','这个方案的名字非常长会被截断']
     rules=[dict(id='example.blender',name='Blender',mode='maximum',when='busy'),
@@ -64,29 +66,29 @@ def exercise(browser, scheme, n):
     click('[data-preset="maximum"]');check({'type':'preset','mode':'maximum'})
     boost=dict(state,preset='maximum',boostLeft=150,sessionLeft=620,remaining=150,resumeManual=True,serial=48)
     show(**boost);fit('main')
-    assert '手动' in el('#detailText').inner_text() and '返回' in el('#durationLabel').inner_text()
+    assert label('手动','manual') in el('#detailText').inner_text() and label('返回','Resume') in el('#durationLabel').inner_text()
     assert el('[data-preset="maximum"]').is_disabled()
     click('#manualBtn')
     el('#rows .number').first.fill('4000')
     show(phase='active',eligible='inUse',serial=48)
     assert el('#rows .number').first.input_value()=='3100'
-    assert '待应用' not in el('#phase').inner_text()
+    assert label('待应用','Pending') not in el('#phase').inner_text()
     show(**boost)
     click('#resume');check({'type':'resume'})
     show(phase='active',serial=49)
     assert el('#apply').is_visible() and el('#resume').is_hidden()
     show(**dict(boost,sessionLeft=150))
-    assert '交还系统' in el('#detailText').inner_text()
+    assert label('交还系统','macOS takes over') in el('#detailText').inner_text()
     show(**dict(boost,sessionLeft=150,temp=91))
-    assert '交还系统' in el('#detailText').inner_text() and '恢复' in el('#durationLabel').inner_text()
+    assert label('交还系统','macOS takes over') in el('#detailText').inner_text() and label('恢复','Auto') in el('#durationLabel').inner_text()
     show(**dict(boost,sessionLeft=151,temp=91))
-    assert '维持全速' in el('#detailText').inner_text() and '返回' in el('#durationLabel').inner_text()
+    assert label('维持全速','stay at full speed') in el('#detailText').inner_text() and label('返回','Resume') in el('#durationLabel').inner_text()
     show(phase='active',testing=True,eligible='inUse',serial=50)
     assert el('#manualBtn').is_hidden() and el('[data-preset="balanced"]').is_disabled()
     show(temp=-1);assert el('#apply').is_disabled()
     show(temp=-1,eligible='sensor')
-    assert el('#apply').is_hidden() and el('#phase').inner_text()=='仅监测'
-    assert '温度' in el('#notice').inner_text()
+    assert el('#apply').is_hidden() and el('#phase').inner_text()==label('仅监测','Monitoring only')
+    assert label('温度','sensor') in el('#notice').inner_text()
     for status in ['sensor','inUse','offline','readOnly']:
         show(eligible=status)
         assert el('#rescan').is_visible() and el('#apply').is_hidden()
@@ -95,7 +97,7 @@ def exercise(browser, scheme, n):
         click('#rescan');check({'type':'retry'})
         assert page.evaluate('sent.length')==count+1
     show(eligible='sensor',issue='unconfirmed')
-    assert el('#rescan').is_hidden() and '重新启动' in el('#notice').inner_text()
+    assert el('#rescan').is_hidden() and label('重新启动','restart') in el('#notice').inner_text()
     show(thermal=-1);assert el('#apply').is_disabled()
     show(fans=[dict(min=1000,max=6200,target=3600,rpm=-1)])
     assert el('#apply').is_disabled()
@@ -129,7 +131,7 @@ def exercise(browser, scheme, n):
         click('#link')
         assert last()['type']=='preferences' and last()['linked']
         assert [j.input_value() for j in numbers.all()]==['4950','5900']
-        assert '待应用' in el('#phase').inner_text()
+        assert label('待应用','Pending') in el('#phase').inner_text()
         show(fans=split,phase='active',eligible='inUse',linked=True)
         click('#apply');check(dict(type='apply',rpm=[4950,5900],seconds=900))
         # Reopening with link enabled need not imply the confirmed values
@@ -167,11 +169,11 @@ def exercise(browser, scheme, n):
     # Never keep showing a superseded low draft after the machine cools.
     show(fans=fans,phase='active',eligible='inUse',linked=False)
     numbers.first.fill('5900')
-    assert '待应用' in el('#phase').inner_text()
+    assert label('待应用','Pending') in el('#phase').inner_text()
     escalated=[dict(f,target=f['max']) for f in fans]
     show(fans=escalated,phase='active',eligible='inUse',linked=False,temp=82)
     assert [j.input_value() for j in numbers.all()]==['7826']*n
-    assert '待应用' not in el('#phase').inner_text()
+    assert label('待应用','Pending') not in el('#phase').inner_text()
     show(temp=84)
     before=page.evaluate('sent.length')
     for temp in [50,91]:
@@ -179,7 +181,7 @@ def exercise(browser, scheme, n):
         show(**current)
         for bad in ['0','','abc','99999']+(['4500'] if temp==91 else []):
             numbers.last.fill(bad)
-            assert el('#apply').is_disabled() and el('#apply').inner_text()=='请检查转速'
+            assert el('#apply').is_disabled() and el('#apply').inner_text()==label('请检查转速','Check Speed')
             start_press()
             page.mouse.up()
             show(**current)
@@ -230,8 +232,8 @@ def exercise(browser, scheme, n):
     assert all(numbers.nth(i).input_value()=='4500' for i in range(n))
     show(fans=fans,temp=91);fit('main')
     assert page.evaluate('sent.length')==before
-    assert el('#apply').is_enabled() and el('#apply').inner_text()=='全速散热'
-    assert '只可提速' in el('#notice').inner_text()
+    assert el('#apply').is_enabled() and el('#apply').inner_text()==label('全速散热','Full Speed')
+    assert label('只可提速','Raise speeds') in el('#notice').inner_text()
     assert all(numbers.nth(i).input_value()=='7826' and numbers.nth(i).is_enabled() for i in range(n))
     assert all(bars.nth(i).get_attribute('min')==str(fans[-1]['rpm']) for i in range(n))
     for mode in ('balanced','performance','maximum'):
@@ -243,7 +245,7 @@ def exercise(browser, scheme, n):
     numbers.first.fill('4500')
     assert numbers.first.get_attribute('aria-invalid')=='true' and el('#apply').is_disabled()
     numbers.first.fill('6000')
-    assert el('#apply').is_enabled() and el('#apply').inner_text()=='应用提速'
+    assert el('#apply').is_enabled() and el('#apply').inner_text()==label('应用提速','Raise Speed')
     if n==2:
         assert numbers.last.input_value()=='6000'
         click('#link')
@@ -262,29 +264,29 @@ def exercise(browser, scheme, n):
     assert numbers.first.input_value()=='5500'
     for temp,pressure in [(95,0),(96,1),(72,2),(91,2)]:
         show(fans=fans,temp=temp,thermal=pressure);fit('main')
-        assert el('#apply').is_enabled() and el('#apply').inner_text()=='全速散热'
+        assert el('#apply').is_enabled() and el('#apply').inner_text()==label('全速散热','Full Speed')
         assert all(numbers.nth(i).is_disabled() and numbers.nth(i).input_value()=='7826' for i in range(n))
         click('#apply');check(dict(type='apply',rpm=[7826]*n,seconds=900))
     at_max=[dict(f,target=f['max']) for f in fans]
     show(fans=at_max,temp=91,phase='active',eligible='inUse')
-    assert '已设为全速' in el('#notice').inner_text() and el('#automatic').is_enabled()
+    assert label('已设为全速','At full speed') in el('#notice').inner_text() and el('#automatic').is_enabled()
     if n==2:
         show(fans=[at_max[0],fans[1]],temp=91,linked=True)
-        assert '取消联动' in el('#notice').inner_text()
+        assert label('取消联动','Unlink') in el('#notice').inner_text()
         click('#link')
         show(fans=[at_max[0],fans[1]],temp=91,linked=False)
         assert numbers.first.is_disabled() and numbers.last.is_enabled()
     show(fans=fans,temp=91,thermal=3,eligible='hot')
     assert el('#apply').is_disabled() and el('[data-preset=maximum]').is_disabled()
-    assert '危急' in el('#notice').inner_text()
+    assert label('危急','Critical') in el('#notice').inner_text()
     show(fans=fans,temp=91,issue='restore')
-    assert el('#apply').is_disabled() and '恢复' in el('#notice').inner_text()
+    assert el('#apply').is_disabled() and label('恢复','Auto') in el('#notice').inner_text()
     actual=[6000,6500][:n]
     before=page.evaluate('sent.length')
     for delta in [-54,0,32,-3,1,0,11]:
         report=[dict(f,target=v,rpm=v+delta) for f,v in zip(fans,actual)]
         show(fans=report,temp=91,phase='active',eligible='inUse',linked=False)
-        assert '已达目标' in el('#phase').inner_text()
+        assert label('已达目标','At target') in el('#phase').inner_text()
         assert el('#apply').is_disabled()
         assert [int(numbers.nth(i).input_value()) for i in range(n)]==actual
     assert before==page.evaluate('sent.length')
@@ -304,7 +306,7 @@ def exercise(browser, scheme, n):
     show(alert='风扇 1 有散热需求但持续停转，请检查。')
     assert '停转' in el('#notice').inner_text()
     fit('main')
-    show(alert='停转',issue='restore');assert '恢复' in el('#notice').inner_text()
+    show(alert='停转',issue='restore');assert label('恢复','Auto') in el('#notice').inner_text()
     show()
     click('#rulesBtn')
     assert el('#busyHelp').is_visible() and el('.condition').first.input_value()=='busy'
@@ -341,7 +343,7 @@ def exercise(browser, scheme, n):
     data[-1][3]=-1
     page.evaluate('data=>window.kazePreview(data)',data)
     assert el('#previewPlot .profile-line').count()==2
-    assert '系统自动' in el('#previewValues').inner_text()
+    assert label('系统自动','System') in el('#previewValues').inner_text()
     el('#previewPlot').press('ArrowLeft')
     assert '2659' in el('#previewValues').inner_text()
     if n==2:
@@ -359,9 +361,16 @@ def exercise(browser, scheme, n):
     show(profile='剪辑')
     el('#profilePick').select_option('manage');fit('profilesPage')
     assert el('#profileList b').count()==0
+    # A profile name might contain a word from a failure message. Colors must
+    # follow the native result, even when a user switches language editions.
+    for hint,failed in [('已保存“无法已满”。',False),('Saved “Error”.',False),('No storage',True),('请重试',True)]:
+        show(profile='剪辑',fileHint=hint,fileFailed=failed)
+        assert el('#profileHint').inner_text()==hint
+        assert el('#profileHint').evaluate("e=>e.classList.contains('failed')")==failed
+    show(profile='剪辑')
     el('#profileName').fill('剪辑')
     click('#saveProfile')
-    assert '确认覆盖' in el('#saveProfile').inner_text()
+    assert label('确认覆盖','Replace') in el('#saveProfile').inner_text()
     click('#saveProfile');check(dict(type='profile',op='replace',name='剪辑'))
     show()
     el('#profileName').fill(' 安静编译 ')
@@ -405,10 +414,10 @@ def exercise(browser, scheme, n):
     show(history=sparse,events=event)
     click('#eventsBtn')
     click('#eventsList li:first-child button')
-    assert '没有采样' in el('#historyStatus').inner_text()
+    assert label('没有采样','No readings near') in el('#historyStatus').inner_text()
     show(history=sparse,events=event)
     assert el('#historyRPM').inner_text()=='—',el('#historyRPM').inner_text()
-    assert '没有采样' in el('#historyStatus').inner_text()
+    assert label('没有采样','No readings near') in el('#historyStatus').inner_text()
     show(history=data,events=event)
     assert '1956' in el('#historyRPM').inner_text(),el('#historyRPM').inner_text()
     show(history=data[12:],events=[])
@@ -422,7 +431,7 @@ def exercise(browser, scheme, n):
     check(dict(type='history',shown=False))
     assert not errors, errors
     page.close()
-    print('PASS interactions',browser.version,scheme,n,'fan(s): invalid drafts, held presses, hot boost, grant switch, profiles, night, bands, rules, simulated targets, events, warnings, shortcuts')
+    print('PASS interactions',browser.version,language,scheme,n,'fan(s): invalid drafts, held presses, hot boost, grant switch, profiles, night, bands, rules, simulated targets, events, warnings, shortcuts')
 
 
 if __name__=='__main__':
@@ -433,7 +442,8 @@ if __name__=='__main__':
             if engine=='chromium' and chromium:options['executable_path']=chromium
             browser=getattr(pw,engine).launch(**options)
             try:
-                for scheme in ['dark','light']:
-                    for n in [1,2]:exercise(browser,scheme,n)
+                for language in LANGUAGES:
+                    for scheme in ['dark','light']:
+                        for n in [1,2]:exercise(browser,scheme,n,language)
             finally:
                 browser.close()

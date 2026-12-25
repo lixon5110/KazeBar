@@ -118,12 +118,12 @@
         sample.fans[1].rpm=2680+(int)(load*2550+74*cos(i*.53));
         [_history record:&sample at:end-(60-i)*5000];
     }
-    [_history log:@"均衡曲线 · 设定 2690 / 2860 RPM" at:end-220000];
-    [_history log:@"负载升高 · 提速 3920 / 4130 RPM" at:end-202000];
-    [_history log:@"Final Cut Pro · 提速 4780 / 5080 RPM" at:end-170000];
-    [_history log:@"延时散热 · 降速 4120 / 4350 RPM" at:end-112000];
-    [_history log:@"均衡曲线 · 降速 2940 / 3100 RPM" at:end-70000];
-    [_history log:@"均衡曲线 · 交还系统" at:end-36000];
+    [_history log:(KAZE_ENGLISH ? @"Balanced · Set 2690 / 2860 RPM" : @"均衡曲线 · 设定 2690 / 2860 RPM") at:end-220000];
+    [_history log:(KAZE_ENGLISH ? @"Load increase · Raised to 3920 / 4130 RPM" : @"负载升高 · 提速 3920 / 4130 RPM") at:end-202000];
+    [_history log:(KAZE_ENGLISH ? @"Final Cut Pro · Raised to 4780 / 5080 RPM" : @"Final Cut Pro · 提速 4780 / 5080 RPM") at:end-170000];
+    [_history log:(KAZE_ENGLISH ? @"Cooldown · Reduced to 4120 / 4350 RPM" : @"延时散热 · 降速 4120 / 4350 RPM") at:end-112000];
+    [_history log:(KAZE_ENGLISH ? @"Balanced · Reduced to 2940 / 3100 RPM" : @"均衡曲线 · 降速 2940 / 3100 RPM") at:end-70000];
+    [_history log:(KAZE_ENGLISH ? @"Balanced · Returned to macOS" : @"均衡曲线 · 交还系统") at:end-36000];
     _historyDirty=YES;
 }
 - (void)smokeFixtures:(int)n {
@@ -182,7 +182,8 @@
             [self smokeHotFixture:KAZE_TEST_FANS];
             if (![self canStartControl]) exit(86);
             [_web evaluateJavaScript:@"(()=>{const b=document.getElementById('apply');"
-                "if (b.disabled||b.innerText!=='全速散热') return false;"
+                "const en=document.documentElement.lang==='en';"
+                "if (b.disabled||b.innerText!==(en?'Full Speed':'全速散热')) return false;"
                 "const fields=[...document.querySelectorAll('#rows .number')];"
                 "if (fields.some(n=>n.disabled||n.value!=='7826')) return false;"
                 "const first=fields[0];first.focus();first.value='0';first.dispatchEvent(new Event('input'));"
@@ -372,7 +373,7 @@
     }
     if (index==0) {
         [self smokeSettings];
-        _modelID=@"演示机型";
+        _modelID=(KAZE_ENGLISH ? @"Demo Mac" : @"演示机型");
         _metrics=(KzMetrics){.cpu=36,.gpu=14,.power=KzOnAC};
         [_prefs setBool:YES forKey:PrefPredict];
         [_prefs setBool:YES forKey:PrefPower];
@@ -391,7 +392,7 @@
         [self report:KZ_UNCONFIRMED];
         [self report:KZ_OK];
         if (_issue!=KZ_UNCONFIRMED || _clearIssue || [self canStartControl] ||
-            ![_item.button.title containsString:@"!"] || ![_item.button.toolTip containsString:@"无法确认"]) exit(71);
+            ![_item.button.title containsString:@"!"] || ![_item.button.toolTip containsString:KZL(tooltipUnconfirmed)]) exit(71);
         _issue=KZ_OK; // End this isolated failure fixture.
         puts("PASS sticky recovery warning: visible in menu, blocks control, cannot be silently dismissed");
         _snapshot=(KzSnapshot){.hottest=-1,.status=KZ_OFFLINE};
@@ -413,17 +414,17 @@
         puts("PASS AppKit: accessory, close, hide icon, reopen and restore icon");
         [self profileCommand:@{@"op":@"save",@"name":@"工作"}];
         if (_profiles.count!=5 || ![_profileName isEqual:@"工作"]) exit(50);
-        [self profileCommand:@{@"op":@"load",@"name":@"游戏"}];
-        if (![_profileName isEqual:@"游戏"] || _rules.count) exit(51);
+        [self profileCommand:@{@"op":@"load",@"name":KZL(presetGaming)}];
+        if (![_profileName isEqual:KZL(presetGaming)] || _rules.count) exit(51);
         [self profileCommand:@{@"op":@"save",@"name":@"游戏副本"}];
         [self refreshProfiles];
         if (![_profileName isEqual:@"游戏副本"] || _profiles.count!=6) exit(55);
-        [self profileCommand:@{@"op":@"load",@"name":@"游戏"}];
-        if (![_profileName isEqual:@"游戏"]) exit(56);
+        [self profileCommand:@{@"op":@"load",@"name":KZL(presetGaming)}];
+        if (![_profileName isEqual:KZL(presetGaming)]) exit(56);
         [self profileCommand:@{@"op":@"load",@"name":@"游戏副本"}];
         if (![_profileName isEqual:@"游戏副本"]) exit(57);
         [self profileCommand:@{@"op":@"delete",@"name":@"游戏副本"}];
-        if (![_profileName isEqual:@"游戏"]) exit(58);
+        if (![_profileName isEqual:KZL(presetGaming)]) exit(58);
         [self profileCommand:@{@"op":@"load",@"name":@"工作"}];
         if (![_profileName isEqual:@"工作"]) exit(52);
         [self profileCommand:@{@"op":@"delete",@"name":@"工作"}];
@@ -713,8 +714,8 @@
         case 13:
             if (_phase==Idle && !_testing && _probe.restored && _probe.passed==(1u<<KAZE_TEST_FANS)-1u) {
                 NSString *report=[self probeReport];
-                if (![report containsString:@"最近两次"] || ![report containsString:@"恢复系统调速已确认"] ||
-                    [report containsString:@"测试应用"] || [report containsString:@"风扇 2　"]!=(KAZE_TEST_FANS==2)) exit(28);
+                if (![report containsString:(KAZE_ENGLISH ? @"Last two" : @"最近两次")] || ![report containsString:(KAZE_ENGLISH ? @"Automatic control confirmed" : @"恢复系统调速已确认")] ||
+                    [report containsString:@"测试应用"] || [report containsString:(KAZE_ENGLISH ? @"Fan 2  " : @"风扇 2　")]!=(KAZE_TEST_FANS==2)) exit(28);
                 printf("PASS native simulated self-test: %d fans, last two samples, verified restore and report\n",KAZE_TEST_FANS);
                 [_web evaluateJavaScript:@"['backBtn','backBtn','apply'].forEach(id=>document.getElementById(id).click())" completionHandler:nil];
                 stage++;

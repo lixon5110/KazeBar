@@ -1,3 +1,4 @@
+#import "KazeStrings.h"
 #import "ProfileFiles.h"
 #import "Profiles.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -49,7 +50,7 @@ BOOL kz_test_profile_files(NSData *encoded) {
 #endif
 
 void presentProfileFile(NSWindow *parent,NSUserDefaults *prefs,BOOL importing,
-                        void (^completion)(NSString *hint,BOOL changed)) {
+                        void (^completion)(NSString *hint,BOOL changed,BOOL failed)) {
     NSSavePanel *picker;
     if (importing) {
         NSOpenPanel *open=NSOpenPanel.openPanel;
@@ -62,32 +63,32 @@ void presentProfileFile(NSWindow *parent,NSUserDefaults *prefs,BOOL importing,
         picker.nameFieldStringValue=@"KazeBar.json";
     }
     picker.allowedContentTypes=@[UTTypeJSON];
-    picker.prompt=importing?@"查看配置":@"导出";
+    picker.prompt=importing?KZL(reviewFile):KZL(exportFile);
     [picker beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
-        if (response!=NSModalResponseOK) { completion(nil,NO);return; }
+        if (response!=NSModalResponseOK) { completion(nil,NO,NO);return; }
         if (!importing) {
             BOOL saved=[exportSettings(prefs) writeToURL:picker.URL options:NSDataWritingAtomic error:NULL];
-            completion(saved?@"已导出本机配置。":@"无法导出，请检查保存位置。",NO);
+            completion(saved?KZL(exported):KZL(exportFailed),NO,!saved);
             return;
         }
         NSDictionary *file=readDocument(picker.URL);
-        if (!file) { completion(@"无法读取配置。请选择有效的 KazeBar JSON 文件，最大 512 KB。",NO);return; }
+        if (!file) { completion(KZL(importFailed),NO,YES);return; }
         NSAlert *confirm=[NSAlert new];
-        confirm.messageText=@"替换当前散热配置？";
+        confirm.messageText=KZL(replaceQuestion);
         confirm.informativeText=[NSString stringWithFormat:
-            @"文件包含 %lu 个方案、当前曲线和 %lu 条当前应用规则，还会替换定时时长。导入后保持系统自动调速。建议先导出旧配置。",
+            KZL(replaceDetail),
             (unsigned long)[file[@"profiles"] count],(unsigned long)[file[@"current"][PrefRules] count]];
-        [confirm addButtonWithTitle:@"取消"];
-        [confirm addButtonWithTitle:@"替换配置"];
+        [confirm addButtonWithTitle:KZL(cancel)];
+        [confirm addButtonWithTitle:KZL(replace)];
         [confirm beginSheetModalForWindow:parent completionHandler:^(NSModalResponse choice) {
-            if (choice!=NSAlertSecondButtonReturn) { completion(nil,NO);return; }
+            if (choice!=NSAlertSecondButtonReturn) { completion(nil,NO,NO);return; }
             forgetCustom(prefs);
             [prefs removeObjectForKey:PrefSelection];
             applySettings(prefs,file[@"current"]);
             [prefs setObject:file[@"profiles"] forKey:PrefProfiles];
             [prefs setObject:file[@"duration"] forKey:PrefDuration];
             [prefs setObject:file[@"turbo"] forKey:PrefTurbo];
-            completion(@"已导入。请检查应用规则和本机风扇范围。",YES);
+            completion(KZL(imported),YES,NO);
         }];
     }];
 }

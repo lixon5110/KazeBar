@@ -10,12 +10,20 @@ on:
         description: Existing draft tag targeting the exact build commit
         required: true
         type: string
-      arm64_sha256:
-        description: Reviewed Apple Silicon DMG SHA-256
+      en_arm64_sha256:
+        description: Reviewed English Apple Silicon DMG SHA-256
         required: true
         type: string
-      x86_64_sha256:
-        description: Reviewed Intel DMG SHA-256
+      en_x86_64_sha256:
+        description: Reviewed English Intel DMG SHA-256
+        required: true
+        type: string
+      zh_arm64_sha256:
+        description: Reviewed Chinese Apple Silicon DMG SHA-256
+        required: true
+        type: string
+      zh_x86_64_sha256:
+        description: Reviewed Chinese Intel DMG SHA-256
         required: true
         type: string
 permissions: {}
@@ -32,8 +40,10 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ inputs.run_id }}
       TAG: ${{ inputs.tag }}
-      APPLE_HASH: ${{ inputs.arm64_sha256 }}
-      INTEL_HASH: ${{ inputs.x86_64_sha256 }}
+      EN_APPLE_HASH: ${{ inputs.en_arm64_sha256 }}
+      EN_INTEL_HASH: ${{ inputs.en_x86_64_sha256 }}
+      ZH_APPLE_HASH: ${{ inputs.zh_arm64_sha256 }}
+      ZH_INTEL_HASH: ${{ inputs.zh_x86_64_sha256 }}
     steps:
       - name: Verify build origin, successful tests and draft commit
         shell: bash
@@ -42,7 +52,9 @@ jobs:
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
           [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[a-zA-Z0-9.]+)?$ ]]
           echo "VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
-          [[ "$APPLE_HASH" =~ ^[a-f0-9]{64}$ && "$INTEL_HASH" =~ ^[a-f0-9]{64}$ ]]
+          for digest in "$EN_APPLE_HASH" "$EN_INTEL_HASH" "$ZH_APPLE_HASH" "$ZH_INTEL_HASH"; do
+            [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          done
           build=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")
           # An owner can also select a macOS runner manually on main. Verify
           # both initiators for those runs and require reachability from main.
@@ -64,31 +76,36 @@ jobs:
           draft=$(gh api "repos/$GH_REPO/releases?per_page=100" | jq -er --arg tag "$TAG" --arg sha "$sha" '
             .[] | select(.draft and .tag_name == $tag and .target_commitish == $sha) | .id')
           [[ "$draft" =~ ^[0-9]+$ ]]
-          echo "DRAFT=$draft" >> "$GITHUB_ENV"
-      - name: Download only the two reviewed builds, verify and attach to draft
+          echo "DRAFT_ID=$draft" >> "$GITHUB_ENV"
+      - name: Verify the four reviewed installers and attach to the draft
         shell: bash
         run: |
           set -euo pipefail
-          apple="KazeBar-$VERSION-Apple-Silicon-arm64.dmg"
-          intel="KazeBar-$VERSION-Intel-x86_64.dmg"
+          en_apple="KazeBar-$VERSION-English-Apple-Silicon-arm64.dmg"
+          en_intel="KazeBar-$VERSION-English-Intel-x86_64.dmg"
+          zh_apple="KazeBar-$VERSION-Chinese-Apple-Silicon-arm64.dmg"
+          zh_intel="KazeBar-$VERSION-Chinese-Intel-x86_64.dmg"
           for arch in arm64 x86_64; do
             gh run download "$RUN_ID" -n "KazeBar-$arch" -D "$arch"
           done
-          cp "arm64/dist/$apple" "x86_64/dist/$intel" .
-          printf '%s  %s\n' "$APPLE_HASH" "$apple" "$INTEL_HASH" "$intel" > SHA256SUMS.txt
+          cp "arm64/dist/$en_apple" "arm64/dist/$zh_apple" "x86_64/dist/$en_intel" "x86_64/dist/$zh_intel" .
+          printf '%s  %s\n' "$ZH_APPLE_HASH" "$zh_apple" "$ZH_INTEL_HASH" "$zh_intel" \
+            "$EN_APPLE_HASH" "$en_apple" "$EN_INTEL_HASH" "$en_intel" > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
-          for file in "$apple" "$intel" SHA256SUMS.txt; do
+          for file in "$en_apple" "$en_intel" "$zh_apple" "$zh_intel" SHA256SUMS.txt; do
             digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
-            draft=$(gh api "repos/$GH_REPO/releases/$DRAFT")
+            draft=$(gh api "repos/$GH_REPO/releases/$DRAFT_ID")
             jq -e --arg tag "$TAG" '.draft and .tag_name == $tag' <<< "$draft"
             if ! jq -e --arg name "$file" '.assets[] | select(.name == $name)' <<< "$draft" >/dev/null; then
               case "$file" in
-                "$apple") label="Apple 芯片版 · $file" ;;
-                "$intel") label="Intel 版 · $file" ;;
-                *) label="SHA-256 校验值 · $file" ;;
+                "$en_apple") label="English · Apple silicon · $file" ;;
+                "$en_intel") label="English · Intel · $file" ;;
+                "$zh_apple") label="简体中文 · Apple 芯片 · $file" ;;
+                "$zh_intel") label="简体中文 · Intel · $file" ;;
+                *) label="SHA-256 checksums · 校验值 · $file" ;;
               esac
               gh release upload "$TAG" "$file#$label"
             fi
-            gh api "repos/$GH_REPO/releases/$DRAFT" | jq -e --arg name "$file" --arg hash "$digest" '
+            gh api "repos/$GH_REPO/releases/$DRAFT_ID" | jq -e --arg name "$file" --arg hash "$digest" '
               .draft and any(.assets[]; .name == $name and .digest == $hash and .state == "uploaded")'
           done

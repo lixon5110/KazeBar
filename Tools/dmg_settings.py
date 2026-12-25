@@ -1,4 +1,4 @@
-# Loaded by dmgbuild with -Dapp and -Darch.
+# Loaded by dmgbuild with -Dapp, -Darch and -Dlanguage.
 import os
 app = defines['app']
 arch = defines['arch']
@@ -7,7 +7,8 @@ symlinks = {'Applications':'/Applications'}
 format = 'UDZO'
 filesystem = 'HFS+'
 icon = os.path.join(app,'Contents','Resources','KazeBar.icns')
-background = os.path.abspath('Resources/Install-'+arch+'.png')
+prefix = {'en': 'Install-en-', 'zh-Hans': 'Install-'}[defines['language']]
+background = os.path.abspath('Resources/'+prefix+arch+'.png')
 window_rect = ((230,190),(560,330))
 icon_locations = {'KazeBar.app':(137,174),'Applications':(423,174)}
 icon_size = 105

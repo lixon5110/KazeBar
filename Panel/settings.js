@@ -8,21 +8,21 @@
   function clearConfirm(){
     confirmName=replaceName='';
     libraryKey='';
-    caption(byId('saveProfile'),'保存');
+    caption(byId('saveProfile'),txt.save);
   }
   function renderSettings(){
     for (const id of ['keys','wheel','alerts']) byId(id).checked=!!snap[id];
     byId('keysHint').classList.toggle('failed',!!snap.keysHint);
-    byId('keysHint').textContent=snap.keysHint || '首次调速需管理员确认。快捷键不会延长授权。';
+    byId('keysHint').textContent=snap.keysHint || txt.keysHelp;
     const pick=byId('profilePick'),names=snap.profiles || [];
     const key=JSON.stringify(names);
     if (key!==profileKey) {
       profileKey=key;
       pick.replaceChildren();
-      el(pick,'option','','选择散热方案').value='';
+      el(pick,'option','',txt.chooseProfile).value='';
       pick.firstChild.disabled=true;
-      names.forEach((name,i)=>{el(pick,'option','','启用 · '+name).value=String(i);});
-      el(pick,'option','','管理方案…').value='manage';
+      names.forEach((name,i)=>{el(pick,'option','',fmt(txt.useProfile,name)).value=String(i);});
+      el(pick,'option','',txt.manageProfiles).value='manage';
       pick.value='';
     }
     for (const opt of pick.options) {
@@ -30,7 +30,7 @@
     }
     const title=byId('brandTitle');
     title.textContent=snap.profile || 'KazeBar';
-    title.title=title.textContent+' · 选择或管理散热方案';
+    title.title=fmt(txt.manageTip,title.textContent);
     if (page==='profilesPage') renderProfiles();
     if (page==='quietPage') {
       if (bandKey!==config) initQuiet();
@@ -47,14 +47,14 @@
       for (const name of names) {
         const row=el(list,'li');
         el(row,'span',name===snap.profile?'chosen':'',name).title=name;
-        const load=el(row,'button','text-btn','载入');
-        load.setAttribute('aria-label','载入 '+name);
+        const load=el(row,'button','text-btn',txt.load);
+        load.setAttribute('aria-label',fmt(txt.loadProfile,name));
         load.addEventListener('click',()=>{
           clearConfirm();byId('profileName').value=name;
           send('profile',{op:'load',name});
         });
         const confirm=name===confirmName;
-        const remove=el(row,'button',confirm?'text-btn confirm':'text-btn',confirm?'确认删除':'移除');
+        const remove=el(row,'button',confirm?'text-btn confirm':'text-btn',confirm?txt.confirmDelete:txt.remove);
         remove.setAttribute('aria-label',remove.textContent+' '+name);
         remove.addEventListener('click',()=>{
           if (!confirm) {
@@ -68,13 +68,13 @@
     byId('recoverCustom').hidden=!snap.canRecover;
     byId('profileCount').textContent=names.length+' / 12';
     const name=byId('profileName').value.trim();
-    caption(byId('saveProfile'),replaceName && name===replaceName?'确认覆盖':'保存');
+    caption(byId('saveProfile'),replaceName && name===replaceName?txt.confirmOverwrite:txt.save);
     for (const input of byId('profilesPage').querySelectorAll('button,input')) input.disabled=!editable;
     byId('saveProfile').disabled=!editable || !name || (names.length>=12 && !names.includes(name));
     const hint=byId('profileHint');
-    hint.textContent=!editable?'请先恢复系统调速，再编辑或导入方案。':confirmName?'再次点按以移除方案。':
-      replaceName?'确认后将替换同名方案。':snap.fileHint || '';
-    hint.classList.toggle('failed',/无法|请先|已满/.test(hint.textContent));
+    hint.textContent=!editable?txt.editAfterAuto:confirmName?txt.confirmRemoveHint:
+      replaceName?txt.confirmReplaceHint:snap.fileHint || '';
+    hint.classList.toggle('failed',!editable || (!confirmName && !replaceName && !!snap.fileFailed));
   }
   byId('profilePick').addEventListener('change',e=>{
     const selection=e.target.value;
@@ -117,19 +117,19 @@
     bandInputs=snap.fans.map((fan,i)=>{
       const row=el(list,'div','bandRow');
       const fields=el(row,'div','bandFields');
-      const title='风扇 '+(i+1);
+      const title=fmt(txt.fanNumber,i+1);
       const label=el(fields,'label');
       const enabled=el(label,'input');
-      enabled.type='checkbox';enabled.setAttribute('aria-label',title+' 避开共振');
+      enabled.type='checkbox';enabled.setAttribute('aria-label',fmt(txt.skipRange,title));
       el(label,'span','',title);
       const pair=snap.bands?.[i] || [0,0];
       const valid=safeFan(fan) && pair[0]>=fan.min && pair[0]<pair[1] && pair[1]<fan.max;
       enabled.checked=valid;
       for (const side of [0,1]) {
-        if (side) el(fields,'span','','至');
+        if (side) el(fields,'span','',txt.to);
         const box=el(fields,'input','field');
         box.type='text';box.maxLength=5;box.inputMode='numeric';
-        box.setAttribute('aria-label',title+(side?' 区间上限':' 区间下限'));
+        box.setAttribute('aria-label',title+(side?txt.upper:txt.lower));
         box.value=valid?pair[side]:clamp(side?3100:2800,fan.min+side,fan.max-2+side);
         box.addEventListener('input',validateQuiet);
       }
@@ -138,7 +138,7 @@
       enabled.addEventListener('change',validateQuiet);
       return {enabled,note,inputs:fields.querySelectorAll('.field'),incompatible:!valid && !!pair[0]};
     });
-    if (!snap.fans.length) el(list,'p','help','没有可调节的风扇。');
+    if (!snap.fans.length) el(list,'p','help',txt.noAdjustableFans);
     validateQuiet();
   }
   function validateQuiet(){
@@ -148,22 +148,22 @@
     const invalidTime=start<0 || end<0 || start===end;
     night.disabled=!editable;
     inputs.forEach(i=>{i.disabled=!editable || !night.checked;i.setAttribute('aria-invalid',String(night.checked && invalidTime));});
-    let error=night.checked && invalidTime?'请输入不同的起止时间，例如 22:00 至 07:00。':'';
+    let error=night.checked && invalidTime?txt.invalidTime:'';
     const bands=bandInputs.map(({enabled,note,inputs,incompatible},i)=>{
       const f=snap.fans[i],usable=safeFan(f) && f.max-f.min>=2;
       enabled.disabled=!editable || !usable;
       const [a,b]=Array.from(inputs,i=>/^\d{1,5}$/.test(i.value)?Number(i.value):-1);
       const invalid=enabled.checked && (!usable || a<f.min || b>=f.max || a>=b);
       inputs.forEach(i=>{i.disabled=!editable || !enabled.checked;i.setAttribute('aria-invalid',String(invalid));});
-      note.textContent=!usable?'无法读取可调范围。':invalid?'请输入从 '+f.min+' 至 '+(f.max-1)+' 的递增区间。':
-        enabled.checked?'此区间内的目标会升至 '+Math.min(b+50,f.max)+' RPM。':
-        incompatible?'原区间与本机不符，已忽略。':'可调范围 '+f.min+' – '+f.max+' RPM';
+      note.textContent=!usable?txt.noLimits:invalid?fmt(txt.enterRange,f.min,f.max-1):
+        enabled.checked?fmt(txt.skipResult,Math.min(b+50,f.max)):
+        incompatible?txt.ignoredBand:fmt(txt.speedRange,f.min,f.max);
       note.classList.toggle('failed',invalid);
-      if (invalid && !error) error='请检查转速范围。';
+      if (invalid && !error) error=txt.checkRange;
       return enabled.checked?[a,b]:[0,0];
     });
     byId('saveQuiet').disabled=!!error || !editable;
-    byId('quietHint').textContent=editable?error:'恢复自动后可编辑。';
+    byId('quietHint').textContent=editable?error:txt.editWhenAuto;
     byId('quietHint').classList.toggle('failed',!!error);
     return {enabled:night.checked,start:invalidTime?(snap.start ?? 1320):start,end:invalidTime?(snap.end ?? 420):end,bands};
   }

@@ -7,20 +7,28 @@ case "$arch" in
     x86_64) label='Intel-x86_64' ;;
     *) echo "Expected arm64 or x86_64" >&2; exit 2 ;;
 esac
-app="$PWD/.build/$arch/KazeBar.app"
+language="${2:-en}"
+case "$language" in
+    en) edition='English' ;;
+    zh-Hans) edition='Chinese' ;;
+    *) echo "Expected en or zh-Hans" >&2; exit 2 ;;
+esac
+root="$PWD/.build/$arch/$language"
+app="$root/KazeBar.app"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDevelopmentRegion' "$app/Contents/Info.plist")" = "$language"
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
 mkdir -p dist
-dmg="$PWD/dist/KazeBar-$version-$label.dmg"
-python3 -m dmgbuild -s Tools/dmg_settings.py -Dapp="$app" -Darch="$arch" "KazeBar $label" "$dmg"
+dmg="$PWD/dist/KazeBar-$version-$edition-$label.dmg"
+python3 -m dmgbuild -s Tools/dmg_settings.py -Dapp="$app" -Darch="$arch" -Dlanguage="$language" "KazeBar $edition $label" "$dmg"
 hdiutil verify "$dmg"
-mount=$(mktemp -d "$PWD/.build/$arch/mounted.XXXXXXXX")
+mount=$(mktemp -d "$root/mounted.XXXXXXXX")
 hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
 trap 'hdiutil detach "$mount"' EXIT
 test "$(readlink "$mount/Applications")" = '/Applications'
 test -s "$mount/.DS_Store"
 test -x "$mount/KazeBar.app/Contents/MacOS/KazeGuard"
 codesign --verify --deep --strict --verbose=2 "$mount/KazeBar.app"
-python3 Tests/BundleTests.py "$mount/KazeBar.app"
+python3 Tests/BundleTests.py "$mount/KazeBar.app" "$language"
 for exe in KazeBar KazeGuard; do
     file "$mount/KazeBar.app/Contents/MacOS/$exe"
     test "$(lipo -archs "$mount/KazeBar.app/Contents/MacOS/$exe")" = "$arch"

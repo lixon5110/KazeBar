@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="__LANG__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -26,235 +26,235 @@
   <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 1.8M12 17v.2"/></symbol>
 </svg>
 <header>
-  <label class="brand" title="选择或管理散热方案">__MARK__<span id="brandTitle">KazeBar</span><svg class="fold"><use href="#down"/></svg>
-    <select id="profilePick" aria-label="选择并启用散热方案"></select>
+  <label class="brand" title="{{chooseProfiles}}">__MARK__<span id="brandTitle">KazeBar</span><svg class="fold"><use href="#down"/></svg>
+    <select id="profilePick" aria-label="{{activateProfile}}"></select>
   </label>
-  <button id="backBtn" class="text-btn" hidden><svg><use href="#back"/></svg>返回</button>
-  <strong id="pageTitle" hidden>设置</strong>
+  <button id="backBtn" class="text-btn" hidden><svg><use href="#back"/></svg>{{back}}</button>
+  <strong id="pageTitle" hidden>{{settings}}</strong>
   <div class="header-actions">
-    <button id="historyBtn" class="icon" aria-label="历史记录" title="历史记录"><svg><use href="#historyIcon"/></svg></button>
-    <button id="rulesBtn" class="icon" aria-label="智能调速" title="智能调速"><svg><use href="#curveIcon"/></svg></button>
-    <button id="options" class="icon" aria-label="设置" title="设置 (⌘,)"><svg><use href="#gear"/></svg></button>
-    <button id="closeBtn" class="icon" aria-label="收起面板" title="收起面板 (Esc)"><svg><use href="#close"/></svg></button>
+    <button id="historyBtn" class="icon" aria-label="{{history}}" title="{{history}}"><svg><use href="#historyIcon"/></svg></button>
+    <button id="rulesBtn" class="icon" aria-label="{{smart}}" title="{{smart}}"><svg><use href="#curveIcon"/></svg></button>
+    <button id="options" class="icon" aria-label="{{settings}}" title="{{settingsTip}}"><svg><use href="#gear"/></svg></button>
+    <button id="closeBtn" class="icon" aria-label="{{close}}" title="{{closeTip}}"><svg><use href="#close"/></svg></button>
   </div>
 </header>
 <main id="main">
   <div id="monitor" hidden>
     <div class="monitor-info">
       <span id="mode" role="status"><i></i><span id="phase"></span></span>
-      <span id="temp" title="可读的处理器和图形芯片传感器中的最高温度"><svg><use href="#thermo"/></svg><span id="degrees"></span></span>
+      <span id="temp" title="{{peakTip}}"><svg><use href="#thermo"/></svg><span id="degrees"></span></span>
     </div>
-    <div id="presets" class="durations" role="group" aria-label="调速模式">
-      <button data-preset="system" title="将控制权交还 macOS">自动</button>
-      <button data-preset="balanced" title="按温度曲线调节">均衡</button>
-      <button data-preset="performance" title="比均衡模式提前 7 °C 提速">性能</button>
-      <button data-preset="maximum" title="限时全速散热">极速</button>
+    <div id="presets" class="durations" role="group" aria-label="{{modes}}">
+      <button data-preset="system" title="{{autoTip}}">{{auto}}</button>
+      <button data-preset="balanced" title="{{balancedTip}}">{{balanced}}</button>
+      <button data-preset="performance" title="{{performanceTip}}">{{performance}}</button>
+      <button data-preset="maximum" title="{{boostTip}}">{{boost}}</button>
     </div>
     <div id="gauges"></div>
     <div id="autoDetail" hidden>
       <div class="controls-title"><strong id="detailHeading"></strong><span id="detailTarget"></span></div>
-      <button class="text-btn" id="resume" hidden>立即回到原方案</button>
+      <button class="text-btn" id="resume" hidden>{{resume}}</button>
       <p class="help" id="detailText"></p>
     </div>
     <div id="adjust">
       <div class="controls-title">
-        <h1>目标转速 <span>RPM</span></h1>
-        <button id="manualCancel" class="text-btn" hidden>取消编辑</button>
-        <button id="link" class="text-btn" aria-pressed="true" hidden><svg><use id="linkIcon" href="#chain"/></svg><span id="linkText">联动</span></button>
+        <h1>{{targetSpeed}} <span>RPM</span></h1>
+        <button id="manualCancel" class="text-btn" hidden>{{cancelEdit}}</button>
+        <button id="link" class="text-btn" aria-pressed="true" hidden><svg><use id="linkIcon" href="#chain"/></svg><span id="linkText">{{link}}</span></button>
       </div>
       <div id="rows"></div>
     </div>
   </div>
   <div id="empty">
     __MARK_EMPTY__
-    <h1 id="emptyTitle">正在读取风扇</h1>
-    <p id="emptyText">正在检测这台 Mac 的风扇配置。</p>
-    <button id="retry" class="secondary" hidden>重新检测</button>
+    <h1 id="emptyTitle">{{reading}}</h1>
+    <p id="emptyText">{{detecting}}</p>
+    <button id="retry" class="secondary" hidden>{{retry}}</button>
   </div>
   <div id="notice" role="status" hidden>
     <svg><use href="#alert"/></svg><span></span>
-    <button id="rescan" class="text-btn" hidden>重新检测</button>
+    <button id="rescan" class="text-btn" hidden>{{retry}}</button>
   </div>
   <div id="actions" hidden>
-    <button id="automatic" class="secondary">恢复自动</button>
-    <button id="apply" class="primary">应用转速</button>
-    <button id="manualBtn" class="primary" hidden>切换到手动</button>
+    <button id="automatic" class="secondary">{{restore}}</button>
+    <button id="apply" class="primary">{{apply}}</button>
+    <button id="manualBtn" class="primary" hidden>{{switchManual}}</button>
   </div>
 </main>
 <section id="settings" hidden>
   <div class="scroll">
-    <label class="setting">登录时启动<input type="checkbox" role="switch" id="login"></label>
-    <button class="text-btn" id="loginApproval" hidden>前往系统设置批准登录项</button>
+    <label class="setting">{{atLogin}}<input type="checkbox" role="switch" id="login"></label>
+    <button class="text-btn" id="loginApproval" hidden>{{approveLogin}}</button>
     <p class="help" id="loginHint" hidden></p>
-    <label class="setting">在菜单栏显示<input type="checkbox" role="switch" id="visible" checked></label>
+    <label class="setting">{{menuVisible}}<input type="checkbox" role="switch" id="visible" checked></label>
     <div class="setting" id="rpmSetting">
-      <span>显示内容</span>
+      <span>{{display}}</span>
       <div class="choices">
-        <label><input type="checkbox" id="showIcon" checked>图标</label>
-        <label><input type="checkbox" id="showTemp">温度</label>
-        <label><input type="checkbox" id="showRPM">转速</label>
+        <label><input type="checkbox" id="showIcon" checked>{{icon}}</label>
+        <label><input type="checkbox" id="showTemp">{{temperatureShort}}</label>
+        <label><input type="checkbox" id="showRPM">{{rpm}}</label>
       </div>
     </div>
     <p class="help" id="reopen"></p>
-    <h2>定时恢复</h2>
-    <div class="setting">手动与智能调速<div class="durations" role="group" aria-label="自动恢复时间">
-      <button data-seconds="300">5 分</button><button data-seconds="900">15 分</button><button data-seconds="1800">30 分</button>
+    <h2>{{timers}}</h2>
+    <div class="setting">{{controlTime}}<div class="durations" role="group" aria-label="{{autoTime}}">
+      <button data-seconds="300">{{minutesFive}}</button><button data-seconds="900">{{minutesFifteen}}</button><button data-seconds="1800">{{minutesThirty}}</button>
     </div></div>
-    <div class="setting">极速散热<div class="durations" role="group" aria-label="极速散热时间">
-      <button data-turbo="60">1 分</button><button data-turbo="180">3 分</button><button data-turbo="300">5 分</button>
+    <div class="setting">{{boostMode}}<div class="durations" role="group" aria-label="{{boostTime}}">
+      <button data-turbo="60">{{minutesOne}}</button><button data-turbo="180">{{minutesThree}}</button><button data-turbo="300">{{minutesFive}}</button>
     </div></div>
-    <p class="help">下次启动调速时生效。收起面板后继续计时。</p>
-    <h2>方案与控制</h2>
-    <button id="profilesBtn" class="setting nav-row">散热方案与导入导出<svg><use href="#next"/></svg></button>
-    <button id="advancedBtn" class="setting nav-row">快捷键、滚轮与提醒<svg><use href="#next"/></svg></button>
-    <h2>保护与诊断</h2>
-    <button id="testBtn" class="setting nav-row">风扇自检<svg><use href="#next"/></svg></button>
-    <p class="help">调速与自检需管理员确认。高温时只可提速。热压力危急、监测中断、睡眠或退出时尝试恢复系统调速。</p>
+    <p class="help">{{timerHelp}}</p>
+    <h2>{{profileSection}}</h2>
+    <button id="profilesBtn" class="setting nav-row">{{profileMenu}}<svg><use href="#next"/></svg></button>
+    <button id="advancedBtn" class="setting nav-row">{{shortcutMenu}}<svg><use href="#next"/></svg></button>
+    <h2>{{diagnostics}}</h2>
+    <button id="testBtn" class="setting nav-row">{{test}}<svg><use href="#next"/></svg></button>
+    <p class="help">{{safetyHelp}}</p>
   </div>
 </section>
 <section id="rulesPage" hidden>
   <div id="rulesContent" class="scroll">
     <div class="setting">
-      <label for="curveEnabled">基础温度曲线</label>
-      <div class="inline"><button id="curveBtn" class="text-btn">编辑曲线<svg><use href="#next"/></svg></button><input type="checkbox" role="switch" id="curveEnabled"></div>
+      <label for="curveEnabled">{{baseCurve}}</label>
+      <div class="inline"><button id="curveBtn" class="text-btn">{{editCurve}}<svg><use href="#next"/></svg></button><input type="checkbox" role="switch" id="curveEnabled"></div>
     </div>
     <p id="curveSummary" class="help"></p>
-    <label class="setting">智能预冷<input type="checkbox" role="switch" id="predict"></label>
+    <label class="setting">{{preCool}}<input type="checkbox" role="switch" id="predict"></label>
     <p id="loadInfo" class="help"></p>
-    <label class="setting">电源联动<input type="checkbox" role="switch" id="powerAware"></label>
+    <label class="setting">{{power}}<input type="checkbox" role="switch" id="powerAware"></label>
     <p id="powerInfo" class="help"></p>
-    <button id="quietBtn" class="setting nav-row">夜间模式与共振避让<svg><use href="#next"/></svg></button>
+    <button id="quietBtn" class="setting nav-row">{{quietMenu}}<svg><use href="#next"/></svg></button>
     <div class="setting rules-heading">
-      <span title="多个应用同时匹配时，采用散热更强的模式。应用优先，其次是夜间、电源和基础曲线。">应用规则</span><button id="addRule" class="text-btn">＋ 添加应用</button>
+      <span title="{{priorityTip}}">{{appRules}}</span><button id="addRule" class="text-btn">{{addApp}}</button>
     </div>
-    <p id="noRules" class="help">为游戏、剪辑或办公软件分别选择散热模式。</p>
-    <ul id="ruleList" aria-label="应用与散热模式"></ul>
-    <p id="busyHelp" class="help" hidden>高负载按整机 CPU 或 GPU 判断，≥ 70% 持续 10 秒触发，低于 40% 持续 30 秒解除。</p>
-    <label class="setting">规则结束后延时散热
-      <select id="cooldown" aria-label="延时散热时长">
-        <option value="0">关闭</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="120">2 分钟</option>
+    <p id="noRules" class="help">{{noRules}}</p>
+    <ul id="ruleList" aria-label="{{rulesList}}"></ul>
+    <p id="busyHelp" class="help" hidden>{{loadHelp}}</p>
+    <label class="setting">{{cooldownLabel}}
+      <select id="cooldown" aria-label="{{cooldownTime}}">
+        <option value="0">{{off}}</option><option value="30">{{secondsThirty}}</option><option value="60">{{oneMin}}</option><option value="120">{{twoMin}}</option>
       </select>
     </label>
-    <p class="help" id="rulePriority">优先使用匹配的应用规则，其次为夜间模式、电源联动和基础曲线。</p>
+    <p class="help" id="rulePriority">{{priority}}</p>
   </div>
   <div id="ruleActions">
     <p id="ruleStatus" class="help" role="status"></p>
-    <button class="primary" id="arm">启用智能调速</button>
+    <button class="primary" id="arm">{{startSmart}}</button>
   </div>
 </section>
 <section id="curvePage" hidden>
-  <div class="setting"><strong>温度与风速</strong><div class="inline"><button id="simulate" class="text-btn">模拟 30 分钟</button><button id="resetCurve" class="text-btn">重置</button></div></div>
-  <svg id="curvePlot" viewBox="0 0 320 164" aria-label="拖动节点，左右调整温度，上下调整转速比例"></svg>
-  <div id="nodeChoices" role="group" aria-label="选取曲线节点"></div>
+  <div class="setting"><strong>{{curveHeading}}</strong><div class="inline"><button id="simulate" class="text-btn">{{simulate}}</button><button id="resetCurve" class="text-btn">{{reset}}</button></div></div>
+  <svg id="curvePlot" viewBox="0 0 320 164" aria-label="{{curvePlot}}"></svg>
+  <div id="nodeChoices" role="group" aria-label="{{curvePoint}}"></div>
   <div id="pointControls">
-    <label class="range line" for="pointTemp">温度<input type="range" id="pointTemp"><output id="tempValue"></output></label>
-    <label class="range line" for="pointPct">风速<input type="range" id="pointPct"><output id="pctValue"></output></label>
+    <label class="range line" for="pointTemp">{{temperatureShort}}<input type="range" id="pointTemp"><output id="tempValue"></output></label>
+    <label class="range line" for="pointPct">{{speed}}<input type="range" id="pointPct"><output id="pctValue"></output></label>
   </div>
   <p class="help" id="curveRPM"></p>
-  <p class="help" id="curveHint">拖动节点或使用方向键。百分比按每只风扇的可调范围计算，最后一个节点固定全速。</p>
-  <button class="primary bottom" id="saveCurve">保存曲线</button>
+  <p class="help" id="curveHint">{{curveHelp}}</p>
+  <button class="primary bottom" id="saveCurve">{{saveCurve}}</button>
 </section>
 <section id="historyPage" hidden>
-  <div class="durations periods" role="group" aria-label="历史时段">
-    <button data-period="5">5 分钟</button><button data-period="30">30 分钟</button><button data-period="60">1 小时</button>
+  <div class="durations periods" role="group" aria-label="{{timeRange}}">
+    <button data-period="5">{{fiveMin}}</button><button data-period="30">{{thirtyMin}}</button><button data-period="60">{{oneHour}}</button>
   </div>
-  <div id="plots" tabindex="0" aria-label="历史图表，用左右键查看不同时间">
-    <div class="plot-head"><strong>芯片温度</strong><span id="historyTemp"></span></div>
-    <svg id="tempPlot" viewBox="0 0 320 117" role="img" aria-label="温度历史"></svg>
-    <div class="plot-head"><strong>风扇转速</strong><span id="historyRPM"></span></div>
-    <svg id="rpmPlot" viewBox="0 0 320 117" role="img" aria-label="转速历史"></svg>
+  <div id="plots" tabindex="0" aria-label="{{historyPlot}}">
+    <div class="plot-head"><strong>{{chipTemp}}</strong><span id="historyTemp"></span></div>
+    <svg id="tempPlot" viewBox="0 0 320 117" role="img" aria-label="{{tempHistory}}"></svg>
+    <div class="plot-head"><strong>{{fanSpeed}}</strong><span id="historyRPM"></span></div>
+    <svg id="rpmPlot" viewBox="0 0 320 117" role="img" aria-label="{{speedHistory}}"></svg>
     <div id="historyTimes"><span></span><span></span><span></span></div>
   </div>
   <div class="help" id="historyStatus" role="status"></div>
-  <button id="eventsBtn" class="setting nav-row"><span id="lastEvent">散热事件</span><svg><use href="#next"/></svg></button>
-  <p class="help">每 5 秒左右记录一次，保留 1 小时，退出即清空。</p>
+  <button id="eventsBtn" class="setting nav-row"><span id="lastEvent">{{events}}</span><svg><use href="#next"/></svg></button>
+  <p class="help">{{historyHelp}}</p>
 </section>
 <section id="eventsPage" hidden>
-  <p class="help">记录最近 1 小时的目标变化和原因。点选事件，查看相邻温度和转速。</p>
-  <div class="scroll"><ol id="eventsList"></ol><p id="noEvents" class="help">暂无调速事件。</p></div>
+  <p class="help">{{eventsHelp}}</p>
+  <div class="scroll"><ol id="eventsList"></ol><p id="noEvents" class="help">{{noEvents}}</p></div>
 </section>
 <section id="previewPage" hidden>
-  <div class="setting"><strong>近 30 分钟</strong><select id="previewFan" aria-label="查看风扇"></select></div>
-  <div class="plot-head"><span class="rpm-primary">实测转速</span><span class="rpm-other">曲线目标</span></div>
-  <svg id="previewPlot" viewBox="0 0 320 117" tabindex="0" role="img" aria-label="近期实测和模拟目标，左右方向键查看不同时间"></svg>
+  <div class="setting"><strong>{{previewTime}}</strong><select id="previewFan" aria-label="{{previewFan}}"></select></div>
+  <div class="plot-head"><span class="rpm-primary">{{measured}}</span><span class="rpm-other">{{curveTarget}}</span></div>
+  <svg id="previewPlot" viewBox="0 0 320 117" tabindex="0" role="img" aria-label="{{previewPlot}}"></svg>
   <div id="previewTimes" class="times"><span></span><span></span><span></span></div>
   <div class="plot-head"><strong id="previewAt"></strong><span id="previewTemp"></span></div>
   <div id="previewValues" role="status"></div>
   <p id="previewHint" class="help"></p>
-  <p class="help">用实测温度回放草稿曲线和共振避让。曲线未接管时留空。不计应用、负载和系统下限，无法预测降温效果。</p>
-  <button class="primary bottom" id="previewBack">返回编辑</button>
+  <p class="help">{{previewHelp}}</p>
+  <button class="primary bottom" id="previewBack">{{returnCurve}}</button>
 </section>
 <section id="quietPage" hidden>
   <div class="scroll">
-    <label class="setting">夜间模式<input type="checkbox" role="switch" id="nightEnabled"></label>
-    <div class="setting"><span>本地时间</span><div class="inline">
-      <input class="field clock" id="nightStart" aria-label="夜间开始时间" maxlength="5" placeholder="22:00">
-      <span>至</span><input class="field clock" id="nightEnd" aria-label="夜间结束时间" maxlength="5" placeholder="07:00">
+    <label class="setting">{{night}}<input type="checkbox" role="switch" id="nightEnabled"></label>
+    <div class="setting"><span>{{localTime}}</span><div class="inline">
+      <input class="field clock" id="nightStart" aria-label="{{nightStart}}" maxlength="5" placeholder="22:00">
+      <span>{{to}}</span><input class="field clock" id="nightEnd" aria-label="{{nightEnd}}" maxlength="5" placeholder="07:00">
     </div></div>
-    <p class="help">在已启用的智能调速时段中，夜间采用节能曲线。比均衡延后 4 °C 起调，80 °C 时全速。</p>
-    <h2>避开共振转速</h2>
+    <p class="help">{{nightHelp}}</p>
+    <h2>{{resonance}}</h2>
     <div id="bandList"></div>
-    <p class="help">填写容易产生嗡鸣的区间。智能调速会调至上限再加 50 RPM，不超过硬件最高值。手动设定和系统自动保持原样。</p>
+    <p class="help">{{resonanceHelp}}</p>
     <p id="quietHint" class="help" role="status"></p>
   </div>
-  <button id="saveQuiet" class="primary bottom">保存设置</button>
+  <button id="saveQuiet" class="primary bottom">{{saveSettings}}</button>
 </section>
 <section id="profilesPage" hidden>
   <div class="scroll">
-    <h2>当前智能调速设置</h2>
+    <h2>{{currentSettings}}</h2>
     <div class="inline">
-      <input class="field" id="profileName" maxlength="16" placeholder="为当前方案命名" aria-label="新方案名称" autocomplete="off">
-      <button class="secondary" id="saveProfile">保存</button>
+      <input class="field" id="profileName" maxlength="16" placeholder="{{namePlaceholder}}" aria-label="{{nameLabel}}" autocomplete="off">
+      <button class="secondary" id="saveProfile">{{save}}</button>
     </div>
-    <p class="help">保存曲线、应用规则、夜间设置和共振区间。载入后可编辑，点主面板左上角可直接启用。</p>
-    <button id="recoverCustom" class="text-btn" hidden>恢复上次未命名的设置</button>
-    <div class="setting"><strong>我的方案</strong><span id="profileCount"></span></div>
+    <p class="help">{{saveHelp}}</p>
+    <button id="recoverCustom" class="text-btn" hidden>{{recover}}</button>
+    <div class="setting"><strong>{{myProfiles}}</strong><span id="profileCount"></span></div>
     <ul id="profileList"></ul>
     <p class="help" id="profileHint" role="status"></p>
   </div>
   <div id="fileActions">
-    <p class="help">JSON 包含当前配置、全部方案和应用名称。分享前请检查。导入需确认，导入后不会开始调速。</p>
-    <div class="inline"><button class="secondary" id="importBtn">导入配置</button><button class="secondary" id="exportBtn">导出配置</button></div>
+    <p class="help">{{shareHelp}}</p>
+    <div class="inline"><button class="secondary" id="importBtn">{{importSettings}}</button><button class="secondary" id="exportBtn">{{exportSettings}}</button></div>
   </div>
 </section>
 <section id="advancedPage" hidden>
   <div class="scroll">
-    <label class="setting">全局快捷键<input type="checkbox" role="switch" id="keys"></label>
+    <label class="setting">{{globalKeys}}<input type="checkbox" role="switch" id="keys"></label>
     <div class="shortcuts">
-      <span>均衡模式</span><kbd>⌃ ⌥ ⌘ B</kbd>
-      <span>性能模式</span><kbd>⌃ ⌥ ⌘ P</kbd>
-      <span>限时全速</span><kbd>⌃ ⌥ ⌘ T</kbd>
-      <span>恢复系统调速</span><kbd>⌃ ⌥ ⌘ R</kbd>
+      <span>{{balancedMode}}</span><kbd>⌃ ⌥ ⌘ B</kbd>
+      <span>{{performanceMode}}</span><kbd>⌃ ⌥ ⌘ P</kbd>
+      <span>{{timedFull}}</span><kbd>⌃ ⌥ ⌘ T</kbd>
+      <span>{{autoMode}}</span><kbd>⌃ ⌥ ⌘ R</kbd>
     </div>
     <p class="help" id="keysHint" role="status"></p>
-    <label class="setting">菜单栏滚轮微调<input type="checkbox" role="switch" id="wheel"></label>
-    <p class="help">手动调速时，滚动一格微调 50 RPM。联动时其余风扇按比例同向调整。独立时按住 ⌥ 调第二只风扇。</p>
-    <label class="setting">风扇异常提醒<input type="checkbox" role="switch" id="alerts"></label>
-    <p class="help">持续停转、偏离目标或双风扇响应差异过大时，在菜单栏标记 ! 并在面板说明。关闭提醒不影响保护机制。</p>
+    <label class="setting">{{wheel}}<input type="checkbox" role="switch" id="wheel"></label>
+    <p class="help">{{wheelHelp}}</p>
+    <label class="setting">{{alerts}}<input type="checkbox" role="switch" id="alerts"></label>
+    <p class="help">{{alertHelp}}</p>
   </div>
 </section>
 <section id="testPage" hidden>
   <div class="scroll">
-    <div class="setting"><h1>转速响应与恢复</h1><button id="copyProbe" class="text-btn" title="复制机型标识、系统版本、架构、最近两次实测转速与恢复状态" hidden>复制结果</button></div>
-    <p class="help">请先暂停高负载任务。自检会短暂提速，对比每只风扇的目标和实测转速，然后恢复系统调速。</p>
+    <div class="setting"><h1>{{testHeading}}</h1><button id="copyProbe" class="text-btn" title="{{copyTip}}" hidden>{{copyResults}}</button></div>
+    <p class="help">{{testHelp}}</p>
     <div class="test-panel">
-      <div class="plot-head"><strong id="testTitle">准备自检</strong><span id="testTime"></span></div>
-      <table id="testTable" aria-label="每只风扇的自检数据，单位 RPM">
-        <thead><tr><th>风扇</th><th>初始</th><th>目标</th><th>实测</th><th>偏差</th></tr></thead>
+      <div class="plot-head"><strong id="testTitle">{{testReady}}</strong><span id="testTime"></span></div>
+      <table id="testTable" aria-label="{{testTable}}">
+        <thead><tr><th>{{fan}}</th><th>{{start}}</th><th>{{target}}</th><th>{{actual}}</th><th>{{difference}}</th></tr></thead>
         <tbody id="testRows"></tbody>
       </table>
       <div id="testStatus" role="status"></div>
     </div>
     <p class="help" id="testHint"></p>
     <p class="help" id="machine"></p>
-    <p class="help">连续两次提速至少 250 RPM，偏差不超过 120 RPM 或目标的 5%（取较大值）才算通过。</p>
+    <p class="help">{{testPassHelp}}</p>
   </div>
-  <button class="primary bottom" id="startTest">开始自检</button>
+  <button class="primary bottom" id="startTest">{{startTest}}</button>
 </section>
 <footer>
-  <button id="duration" class="text-btn" title="设置自动恢复时间"><svg><use href="#timer"/></svg><span id="durationLabel">15 分钟后恢复</span><svg class="small"><use href="#down"/></svg></button>
+  <button id="duration" class="text-btn" title="{{timerTip}}"><svg><use href="#timer"/></svg><span id="durationLabel">{{defaultTime}}</span><svg class="small"><use href="#down"/></svg></button>
   <span id="build" hidden></span>
-  <button id="quit" aria-label="退出 KazeBar" title="退出 KazeBar (⌘Q)"><svg><use href="#power"/></svg><span>退出</span></button>
+  <button id="quit" aria-label="{{quitApp}}" title="{{quitTip}}"><svg><use href="#power"/></svg><span>{{quit}}</span></button>
 </footer>
 <script>__SCRIPT__</script>
 </body>

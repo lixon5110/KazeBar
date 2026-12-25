@@ -9,17 +9,19 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Tools'))
 from bundle import bundle  # noqa: E402
+from localization import LANGUAGES  # noqa: E402
 
 def fixture(n=2, **params):
     fans=[dict(rpm=2310 + 140*i,min=1200+50*i,max=6100+350*i,target=3100+200*i) for i in range(n)]
     base=dict(fans=fans,phase='auto',eligible='ok' if n else 'fanless',issue='ok',
               temp=48,thermal=0,remaining=828,visible=True,showRPM=False,
-              duration=900,linked=True,arch='arm64',version='0.4.4',
+              duration=900,linked=True,arch='arm64',version='0.5.0',
               rules=[],curve=True,smart=False,matched='')
     return dict(base, **params)
 
-def test(browser, name):
-    page=browser.new_page(viewport={'width':360,'height':564}, locale='zh-CN',reduced_motion='reduce')
+def test(browser, name, language):
+    def wording(chinese,english):return english if language=='en' else chinese
+    page=browser.new_page(viewport={'width':360,'height':564}, locale='zh-CN' if language=='en' else 'en-US',reduced_motion='reduce')
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.on('request',lambda r:errors.append(r.url) if r.url.startswith(('http:','https:')) else None)
@@ -28,7 +30,8 @@ def test(browser, name):
         window.sent=[];
         Object.defineProperty(window,'webkit',{value:{messageHandlers:{kaze:{postMessage:m=>sent.push(m)}}}});
     }''')
-    page.set_content(bundle())
+    page.set_content(bundle(language))
+    assert page.locator('html').get_attribute('lang')==language
     assert page.evaluate('sent')==[{'type':'ready'}]
     def show(n=2,**overrides):
         page.evaluate('(s)=>window.kazeRender(s)',fixture(n,**overrides))
@@ -139,15 +142,15 @@ def test(browser, name):
     get('#apply').click()
     assert last()['seconds']==300 and len(last()['rpm'])==2
     show(2,phase='active',eligible='inUse',duration=300,remaining=298,visible=False)
-    assert get('#durationLabel').inner_text()=='4:58 后恢复'
-    assert get('#quit span').inner_text()=='恢复并退出'
-    assert '等待响应' in get('#phase').inner_text()
+    assert get('#durationLabel').inner_text()==wording('4:58 后恢复','Auto in 4:58')
+    assert get('#quit span').inner_text()==wording('恢复并退出','Restore & Quit')
+    assert wording('等待响应','Adjusting') in get('#phase').inner_text()
     stable=fixture(2)['fans']
     for fan in stable:fan['rpm']=fan['target']-60
     show(2,phase='active',eligible='inUse',fans=stable)
-    assert '已达目标' in get('#phase').inner_text()
+    assert wording('已达目标','At target') in get('#phase').inner_text()
     get('#rows .range input').first.press('ArrowRight')
-    assert '待应用' in get('#phase').inner_text()
+    assert wording('待应用','Pending') in get('#phase').inner_text()
     get('#automatic').click();assert last()=={'type':'automatic'}
     show(2,phase='ending')
     assert get('#apply').is_disabled()
@@ -168,10 +171,10 @@ def test(browser, name):
         get('#arm').click();assert last()=={'type':'arm'}
         show(2,phase='armed',smart=True,rules=rules)
         assert get('#addRule').is_disabled() and get('#curveEnabled').is_disabled()
-        assert '等待' in get('#ruleStatus').inner_text()
+        assert wording('等待','Waiting') in get('#ruleStatus').inner_text()
         get('#backBtn').click()
         assert get('#apply').is_hidden() and get('#automatic').is_enabled()
-        assert '待命' in get('#phase').inner_text()
+        assert wording('待命','Standby') in get('#phase').inner_text()
         show(2,phase='active',smart=True,matched='视频剪辑',eligible='inUse',rules=rules)
         get('#rulesBtn').click()
         assert '视频剪辑' in get('#ruleStatus').inner_text()
@@ -200,7 +203,7 @@ def test(browser, name):
                 assert get(f'[data-preset="{profile}"]').get_attribute('aria-pressed')=='true'
                 get('[data-preset="system"]').click();assert last()=={'type':'automatic'}
                 show(n)
-            for trigger,label in [('rise','智能预冷'),('load','智能预冷'),('cooldown','延时散热')]:
+            for trigger,label in [('rise',wording('智能预冷','Pre-cooling')),('load',wording('智能预冷','Pre-cooling')),('cooldown',wording('延时散热','Cooldown'))]:
                 show(n,phase='active',smart=True,preset='balanced',effective='balanced',trigger=trigger,
                      source=1,coolLeft=26,eligible='inUse')
                 assert get('#phase').inner_text()==label
@@ -232,26 +235,26 @@ def test(browser, name):
             show(n);get('#startTest').click()
             assert last()=={'type':'probe'}
             show(n,phase='active',testing=True,remaining=12,eligible='inUse')
-            assert get('#testTime').inner_text()=='剩余 12 秒'
+            assert get('#testTime').inner_text()==wording('剩余 12 秒','12 s left')
             get('#startTest').click();assert last()=={'type':'automatic'}
             results=[dict(before=2000+i*200,goal=2700+i*200,measured=2690+i*200,passed=True) for i in range(n)]
             show(n,results=results,restored=True,probeIssue='ok')
-            assert get('#testTitle').inner_text()=='自检通过' and get('#testRows .passed').count()==n
+            assert get('#testTitle').inner_text()==wording('自检通过','Test passed') and get('#testRows .passed').count()==n
             assert get('#testRows tr').first.locator('td').last.inner_text()=='-10'
             get('#copyProbe').click();assert last()=={'type':'copyProbe'},(last(),name,n,scheme,errors)
             page.evaluate('window.kazeCopied(true)')
-            assert get('#copyProbe').inner_text()=='已复制'
+            assert get('#copyProbe').inner_text()==wording('已复制','Copied')
             show(n,results=results,restored=True,probeIssue='ok',phase='active',eligible='inUse')
-            assert '上次' in get('#testTitle').inner_text() and '请先结束' in get('#testStatus').inner_text()
+            assert wording('上次','Last') in get('#testTitle').inner_text() and wording('请先结束','End the current') in get('#testStatus').inner_text()
             show(n,results=results,restored=True,probeIssue='ok',issue='unconfirmed')
-            assert '通过' not in get('#testTitle').inner_text() and '重新启动' in get('#testStatus').inner_text()
+            assert wording('通过','passed') not in get('#testTitle').inner_text() and wording('重新启动','restart') in get('#testStatus').inner_text()
             assert get('#startTest').is_disabled()
             show(n,results=results,restored=False,issue='restore',probeIssue='restore')
-            assert get('#startTest').is_disabled() and '无法确认' in get('#testStatus').inner_text()
-            assert get('#testTitle').inner_text()=='自检未通过'
+            assert get('#startTest').is_disabled() and wording('无法确认','unconfirmed') in get('#testStatus').inner_text()
+            assert get('#testTitle').inner_text()==wording('自检未通过','Test failed')
             results[-1]['passed']=False
             show(n,results=results,restored=True,probeIssue='stalled')
-            assert get('#testTitle').inner_text()=='自检未通过'
+            assert get('#testTitle').inner_text()==wording('自检未通过','Test failed')
             assert get('#testRows .passed').count()==n-1
             get('#backBtn').click();assert get('#settings').is_visible()
             get('#backBtn').click()
@@ -301,7 +304,7 @@ def test(browser, name):
         show(2)
         get('#historyBtn').click()
         assert last()=={'type':'history','shown':True}
-        assert '等待采样' in get('#historyStatus').inner_text()
+        assert wording('等待采样','Waiting for a reading') in get('#historyStatus').inner_text()
         start=1780000000000
         data=[[start+i*5000,46+i%24,1500+i*2,1750+i] for i in range(721)]
         data[-3]=[data[-3][0],-1]
@@ -328,10 +331,10 @@ def test(browser, name):
         page.emulate_media(color_scheme=scheme)
         stats=page.evaluate(transitions,fixture(10))
         assert stats['blocked']>1800 and stats['applied']>10 and stats['canStop']>1000,stats
-        print(f'PASS {name} {scheme}: 2400 panel transitions, {stats}')
+        print(f'PASS {name} {language} {scheme}: 2400 panel transitions, {stats}')
     assert not errors,errors
     page.close()
-    print(f'PASS {name} {browser.version}: {cases} layouts, keyboard, pointer, independent/link, privacy, presets, rules, curve drag, history, probe, 100 live refreshes')
+    print(f'PASS {name} {language} {browser.version}: {cases} layouts, keyboard, pointer, independent/link, privacy, presets, rules, curve drag, history, probe, 100 live refreshes')
 
 if __name__=='__main__':
     with sync_playwright() as pw:
@@ -340,5 +343,6 @@ if __name__=='__main__':
             system_chromium=os.environ.get('CHROMIUM') or shutil.which('chromium')
             if engine=='chromium' and system_chromium:args['executable_path']=system_chromium
             browser=getattr(pw,engine).launch(**args)
-            try:test(browser,engine)
+            try:
+                for language in LANGUAGES:test(browser,engine,language)
             finally:browser.close()

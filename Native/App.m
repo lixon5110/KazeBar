@@ -1,3 +1,4 @@
+#import "KazeStrings.h"
 #import <Cocoa/Cocoa.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <QuartzCore/QuartzCore.h>
@@ -41,9 +42,9 @@ static int64_t wallTime(void) { return (int64_t)(NSDate.date.timeIntervalSince19
 static NSString *machineModel(void) {
     char value[128]={0};
     size_t len=sizeof(value);
-    if (sysctlbyname("hw.model",value,&len,NULL,0) || !len || len>sizeof(value)) return @"未知型号";
+    if (sysctlbyname("hw.model",value,&len,NULL,0) || !len || len>sizeof(value)) return KZL(unknownModel);
     value[sizeof(value)-1]=0;
-    return [NSString stringWithUTF8String:value] ?: @"未知型号";
+    return [NSString stringWithUTF8String:value] ?: KZL(unknownModel);
 }
 
 static NSString *guardPath(void) {
@@ -121,6 +122,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     KzLoadGate _loadGate;
     KzMonitor _monitor;
     NSString *_alert, *_keysHint, *_fileHint, *_modelID;
+    BOOL _fileFailed;
     NSArray *_profiles;
     NSString *_profileName, *_lastEventReason;
     int32_t _goals[KZ_MAX_FANS];
@@ -207,7 +209,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     } else {
         NSError *error=nil;
         BOOL ok=enable ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
-        if (!ok) _loginHint=@"请先移到“应用程序”，再检查系统设置中的登录项。";
+        if (!ok) _loginHint=KZL(loginItemHelp);
     }
 #else
     (void)enable;
@@ -224,14 +226,14 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     NSMenu *bar=[[NSMenu alloc] initWithTitle:@""];
     NSMenuItem *app=[bar addItemWithTitle:@"KazeBar" action:NULL keyEquivalent:@""];
     NSMenu *appMenu=[[NSMenu alloc] initWithTitle:@"KazeBar"];
-    [appMenu addItemWithTitle:@"退出 KazeBar" action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:KZL(quitApp) action:@selector(terminate:) keyEquivalent:@"q"];
     app.submenu=appMenu;
-    NSMenuItem *edit=[bar addItemWithTitle:@"编辑" action:NULL keyEquivalent:@""];
-    NSMenu *editMenu=[[NSMenu alloc] initWithTitle:@"编辑"];
-    [editMenu addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
-    [editMenu addItemWithTitle:@"复制" action:@selector(copy:) keyEquivalent:@"c"];
-    [editMenu addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
-    [editMenu addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
+    NSMenuItem *edit=[bar addItemWithTitle:KZL(edit) action:NULL keyEquivalent:@""];
+    NSMenu *editMenu=[[NSMenu alloc] initWithTitle:KZL(edit)];
+    [editMenu addItemWithTitle:KZL(cut) action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:KZL(copy) action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:KZL(paste) action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:KZL(selectAll) action:@selector(selectAll:) keyEquivalent:@"a"];
     edit.submenu=editMenu;
     NSApp.mainMenu=bar;
 }
@@ -250,7 +252,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         __weak KazeApp *weakSelf=self;
         if (![_keys enable:^(KazeShortcut shortcut) { [weakSelf shortcut:shortcut]; }]) {
             enable=NO;
-            _keysHint=@"快捷键被占用。请先释放冲突的组合键，再重试。";
+            _keysHint=KZL(shortcutConflict);
         }
     }
     [_prefs setBool:enable forKey:PrefKeys];
@@ -292,7 +294,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         _item.button.target=self;
         _item.button.action=@selector(statusClick:);
         [_item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
-        [_item.button setAccessibilityLabel:@"KazeBar 风扇控制"];
+        [_item.button setAccessibilityLabel:KZL(accessibilityLabel)];
     }
     if ([_prefs boolForKey:PrefWheel] && !_wheel) {
         _wheel=[[KazeWheel alloc] initWithFrame:_item.button.bounds];
@@ -313,23 +315,23 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     int top=-1;
     NSMutableString *tip=[NSMutableString stringWithString:@"KazeBar"];
     BOOL critical=_issue==KZ_RESTORE || _issue==KZ_UNCONFIRMED;
-    if (critical) [tip appendString:@" · 无法确认恢复自动调速，请停止高负载任务并检查风扇。"];
+    if (critical) [tip appendString:KZL(tooltipUnconfirmed)];
     else if (_alert.length) [tip appendFormat:@" · %@",_alert];
-    if (_boostLeft) [tip appendFormat:@" · 临时全速 %u:%02u",_boostLeft/60,_boostLeft%60];
-    else if (_testing) [tip appendString:@" · 风扇自检"];
-    else if (_smart) [tip appendString:_wanted.action==KZ_TURBO?@" · 极速散热":@" · 智能调速"];
-    else if (_phase==Active) [tip appendString:@" · 手动调速"];
+    if (_boostLeft) [tip appendFormat:KZL(tooltipBoost),_boostLeft/60,_boostLeft%60];
+    else if (_testing) [tip appendString:KZL(tooltipTest)];
+    else if (_smart) [tip appendString:_wanted.action==KZ_TURBO?KZL(tooltipTurbo):KZL(tooltipSmart)];
+    else if (_phase==Active) [tip appendString:KZL(tooltipManual)];
     for (int i=0;i<_snapshot.count;i++) {
         int speed=_snapshot.fans[i].rpm;
         if (speed>top) top=speed;
-        if (speed>=0) [tip appendFormat:@"\n风扇 %d   %d RPM",i+1,speed];
+        if (speed>=0) [tip appendFormat:KZL(tooltipFan),i+1,speed];
     }
-    if (_snapshot.hottest>0) [tip appendFormat:@"\n最高温度   %d °C",_snapshot.hottest];
-    if (_snapshot.status==KZ_FANLESS) [tip appendString:@" · 没有内置风扇"];
-    if (_snapshot.status==KZ_OFFLINE) [tip appendString:@" · 暂时无法读取"];
-    if (_remaining) [tip appendFormat:@"\n剩余 %u:%02u",_remaining/60,_remaining%60];
+    if (_snapshot.hottest>0) [tip appendFormat:KZL(tooltipPeak),_snapshot.hottest];
+    if (_snapshot.status==KZ_FANLESS) [tip appendString:KZL(tooltipFanless)];
+    if (_snapshot.status==KZ_OFFLINE) [tip appendString:KZL(tooltipOffline)];
+    if (_remaining) [tip appendFormat:KZL(tooltipTime),_remaining/60,_remaining%60];
     if (_wheel && _phase==Active && !_smart && !_testing && !_boostLeft)
-        [tip appendString:@"\n滚轮微调 50 RPM，独立时按住 ⌥ 调风扇 2"];
+        [tip appendString:KZL(tooltipWheel)];
     _item.button.toolTip=tip;
     NSMutableArray *parts=[NSMutableArray array];
     if (critical || _alert.length) [parts addObject:@"!"];
@@ -350,21 +352,21 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     NSEvent *e=NSApp.currentEvent;
     if (e.type==NSEventTypeRightMouseUp || (e.modifierFlags & NSEventModifierFlagControl)) {
         NSMenu *menu=[[NSMenu alloc] initWithTitle:@"KazeBar"];
-        [menu addItemWithTitle:@"打开面板" action:@selector(showPanel:) keyEquivalent:@""].target=self;
-        if (_phase!=Idle) [menu addItemWithTitle:@"恢复自动调速" action:@selector(reset:) keyEquivalent:@""].target=self;
+        [menu addItemWithTitle:KZL(openPanel) action:@selector(showPanel:) keyEquivalent:@""].target=self;
+        if (_phase!=Idle) [menu addItemWithTitle:KZL(restoreAuto) action:@selector(reset:) keyEquivalent:@""].target=self;
         if (_boostLeft && [self canChangeControl])
-            [menu addItemWithTitle:@"结束极速，回到原方案" action:@selector(resume:) keyEquivalent:@""].target=self;
+            [menu addItemWithTitle:KZL(endBoost) action:@selector(resume:) keyEquivalent:@""].target=self;
         else if ([self canChangeControl] && _snapshot.hottest>0 && (_phase==Idle || _wanted.action!=KZ_TURBO)) {
             [menu addItem:[NSMenuItem separatorItem]];
             for (NSNumber *duration in @[@60,@180,@300]) {
-                NSString *label=[NSString stringWithFormat:@"极速散热 %d 分钟",duration.intValue/60];
+                NSString *label=[NSString stringWithFormat:KZL(timedBoost),duration.intValue/60];
                 NSMenuItem *choice=[menu addItemWithTitle:label action:@selector(quickTurbo:) keyEquivalent:@""];
                 choice.target=self;
                 choice.tag=duration.integerValue;
             }
         }
         [menu addItem:[NSMenuItem separatorItem]];
-        [menu addItemWithTitle:_phase==Idle?@"退出 KazeBar":@"恢复自动并退出" action:@selector(terminate:) keyEquivalent:@"q"].target=NSApp;
+        [menu addItemWithTitle:_phase==Idle?KZL(quitApp):KZL(restoreQuit) action:@selector(terminate:) keyEquivalent:@"q"].target=NSApp;
         [NSMenu popUpContextMenu:menu withEvent:e forView:_item.button];
         return;
     }
@@ -547,9 +549,9 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     NSString *warning=nil;
     if ([_prefs boolForKey:PrefAlerts] && !_testing && (_phase==Idle || _phase==Active || _phase==Armed)) {
         KzAlert a=kz_monitor(&_monitor,&_snapshot,_phase==Active,kz_millis());
-        if (a.symptom==KZ_STOPPED) warning=[NSString stringWithFormat:@"风扇 %d 有散热需求但持续停转，请检查。",a.fan+1];
-        if (a.symptom==KZ_DEVIATION) warning=[NSString stringWithFormat:@"风扇 %d 持续偏离目标，请检查。",a.fan+1];
-        if (a.symptom==KZ_IMBALANCE) warning=@"两只风扇对各自目标的响应差异较大，请检查。";
+        if (a.symptom==KZ_STOPPED) warning=[NSString stringWithFormat:KZL(stopped),a.fan+1];
+        if (a.symptom==KZ_DEVIATION) warning=[NSString stringWithFormat:KZL(deviation),a.fan+1];
+        if (a.symptom==KZ_IMBALANCE) warning=KZL(imbalance);
     } else _monitor=(KzMonitor){0};
     if (warning && ![_alert isEqual:warning]) [self event:warning];
     _alert=warning;
@@ -558,20 +560,20 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
 // Record only changes in confirmed targets or their effective cause. Never
 // keep a log of unrelated running applications, or write history to disk.
 - (void)recordReply:(KzReply)reply {
-    NSString *cause=@"手动调速";
-    if (_testing) cause=@"风扇自检";
-    else if (reply.boostLeft || _wanted.action==KZ_TURBO) cause=@"极速散热";
+    NSString *cause=KZL(manual);
+    if (_testing) cause=KZL(fanTest);
+    else if (reply.boostLeft || _wanted.action==KZ_TURBO) cause=KZL(boost);
     else if (_smart) {
         switch (reply.decision.trigger) {
-            case KZ_APPLICATION: cause=_matchedApp.length ? _matchedApp : @"应用规则";break;
-            case KZ_POWER: cause=@"电源联动";break;
-            case KZ_LOAD: cause=@"负载升高";break;
-            case KZ_RISE: cause=@"温度骤升";break;
-            case KZ_COOLDOWN: cause=@"延时散热";break;
-            case KZ_NIGHT: cause=@"夜间模式";break;
+            case KZ_APPLICATION: cause=_matchedApp.length ? _matchedApp : KZL(appRule);break;
+            case KZ_POWER: cause=KZL(powerSource);break;
+            case KZ_LOAD: cause=KZL(highLoad);break;
+            case KZ_RISE: cause=KZL(temperatureRise);break;
+            case KZ_COOLDOWN: cause=KZL(cooldown);break;
+            case KZ_NIGHT: cause=KZL(nightMode);break;
             default:
-                cause=!(_wanted.plan.flags & KZ_CURVE)?@"智能调速":
-                    reply.decision.profile==KZ_PERFORMANCE?@"性能曲线":@"均衡曲线";
+                cause=!(_wanted.plan.flags & KZ_CURVE)?KZL(smart):
+                    reply.decision.profile==KZ_PERFORMANCE?KZL(performanceCurve):KZL(balancedCurve);
                 break;
         }
     }
@@ -585,9 +587,9 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         if (rpm<_goals[i]) down=YES;
     }
     if (active!=_eventActive || ![_lastEventReason isEqual:cause] || up || down) {
-        NSString *motion=!_eventActive?@"设定":up&&down?@"调整":up?@"提速":down?@"降速":@"保持";
+        NSString *motion=!_eventActive?KZL(speedSet):up&&down?KZL(speedAdjust):up?KZL(speedUp):down?KZL(speedDown):KZL(speedHold);
         NSString *target=active ? [NSString stringWithFormat:@"%@ %@ RPM",motion,[values componentsJoinedByString:@" / "]] :
-                                  (_eventActive ? @"交还系统":@"系统待命");
+                                  (_eventActive ? KZL(released):KZL(standby));
         [self event:[NSString stringWithFormat:@"%@ · %@",cause,target]];
     }
     _eventActive=active;
@@ -622,7 +624,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         @"sessionLeft":@(_remaining),@"boostLeft":@(_boostLeft),@"resumeManual":@(!_smart && _boostLeft),
         @"serial":@(_serial),@"machine":_modelID ?: @"",
         @"canRecover":@(_canRecover),@"profiles":[_profiles valueForKey:@"name"] ?: @[],@"profile":_profileName ?: @"",
-        @"fileHint":_fileHint ?: @"",@"keysHint":_keysHint ?: @"",@"alert":_alert ?: @"",
+        @"fileHint":_fileHint ?: @"",@"fileFailed":@(_fileFailed),@"keysHint":_keysHint ?: @"",@"alert":_alert ?: @"",
         @"keys":@([_prefs boolForKey:PrefKeys]),@"wheel":@([_prefs boolForKey:PrefWheel]),
         @"alerts":@([_prefs boolForKey:PrefAlerts]),@"bands":[_prefs arrayForKey:PrefBands] ?: @[],
         @"night":@([_prefs boolForKey:PrefNight]),@"start":@([_prefs integerForKey:PrefStart]),
@@ -663,7 +665,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     picker.directoryURL=[NSURL fileURLWithPath:@"/Applications" isDirectory:YES];
     picker.canChooseDirectories=NO;
     picker.allowsMultipleSelection=YES;
-    picker.prompt=@"添加";
+    picker.prompt=KZL(add);
     _picking=YES;
     [picker beginSheetModalForWindow:_panel completionHandler:^(NSModalResponse response) {
         self->_picking=NO;
@@ -788,18 +790,18 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     if (_testing || !_probe.count || _probe.count>KZ_MAX_FANS) return nil;
     NSOperatingSystemVersion os=NSProcessInfo.processInfo.operatingSystemVersion;
     NSMutableString *report=[NSMutableString stringWithFormat:
-        @"KazeBar %@ · %@ · %@ · macOS %ld.%ld.%ld\n风扇自检 · %u 只 · 单位 RPM\n",
+        KZL(reportHeader),
         KZ_VERSION,_modelID,KZ_ARCH,(long)os.majorVersion,(long)os.minorVersion,(long)os.patchVersion,_probe.count];
     for (unsigned i=0;i<_probe.count;i++) {
         NSString *previous=_probe.previous[i]<0 ? @"—" : [@(_probe.previous[i]) stringValue];
         NSString *measured=_probe.measured[i]<0 ? @"—" : [@(_probe.measured[i]) stringValue];
         NSString *delta=_probe.measured[i]<0 ? @"—" :
             [NSString stringWithFormat:@"%+d",_probe.measured[i]-_probe.goal[i]];
-        [report appendFormat:@"风扇 %u　初始 %d　目标 %d　最近两次 %@ / %@　偏差 %@　%@\n",
+        [report appendFormat:KZL(reportFan),
             i+1,_probe.before[i],_probe.goal[i],previous,measured,delta,
-            (_probe.passed & (1u<<i))?@"响应通过":@"响应未确认"];
+            (_probe.passed & (1u<<i))?KZL(responsePassed):KZL(responseUnknown)];
     }
-    [report appendFormat:@"恢复系统调速%@ · %@",_probe.restored?@"已确认":@"未确认",statusName(_probeIssue)];
+    [report appendFormat:KZL(reportRestore),_probe.restored?KZL(confirmed):KZL(unconfirmed),statusName(_probeIssue)];
     return report;
 }
 
@@ -844,11 +846,13 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     NSString *op=command[@"op"];
     if (_picking || (![op isEqual:@"enable"] && _phase!=Idle)) { [self render];return; }
     _fileHint=nil;
+    _fileFailed=NO;
     if ([op isEqual:@"export"] || [op isEqual:@"import"]) {
         _picking=YES;
-        presentProfileFile(_panel,_prefs,[op isEqual:@"import"],^(NSString *hint,BOOL changed) {
+        presentProfileFile(_panel,_prefs,[op isEqual:@"import"],^(NSString *hint,BOOL changed,BOOL failed) {
             self->_picking=NO;
             self->_fileHint=hint;
+            self->_fileFailed=failed;
             if (changed) {
                 self->_rules=storedRules(self->_prefs);
                 [self refreshProfiles];
@@ -860,7 +864,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     if ([op isEqual:@"recover"]) {
         if (recoverCustom(_prefs)) {
             _rules=storedRules(_prefs);
-            _fileHint=@"已恢复上次未命名的设置。";
+            _fileHint=KZL(recovered);
             [self refreshProfiles];
         }
         [self render];return;
@@ -872,20 +876,20 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     NSUInteger index=[[items valueForKey:@"name"] indexOfObject:name];
     if ([op isEqual:@"save"] || [op isEqual:@"replace"]) {
         NSDictionary *current=profileSettings(_prefs);
-        if (!usableSettings(current)) _fileHint=@"请先启用曲线或设置至少一项规则。";
-        else if (index==NSNotFound && items.count>=KazeProfileLimit) _fileHint=@"方案已满，请先删除一个。";
-        else if (index!=NSNotFound && ![op isEqual:@"replace"]) _fileHint=@"方案已存在，请换一个名称。";
+        if (!usableSettings(current)) { _fileHint=KZL(noSettings); _fileFailed=YES; }
+        else if (index==NSNotFound && items.count>=KazeProfileLimit) { _fileHint=KZL(profileLimit); _fileFailed=YES; }
+        else if (index!=NSNotFound && ![op isEqual:@"replace"]) { _fileHint=KZL(nameTaken); _fileFailed=YES; }
         else {
             NSDictionary *entry=@{@"name":name,@"settings":current};
             if (index==NSNotFound) [items addObject:entry]; else items[index]=entry;
             [_prefs setObject:items forKey:PrefProfiles];
             [_prefs setObject:name forKey:PrefSelection];
-            _fileHint=[NSString stringWithFormat:@"已保存“%@”。",name];
+            _fileHint=[NSString stringWithFormat:KZL(profileSaved),name];
         }
     } else if (index!=NSNotFound && [op isEqual:@"delete"]) {
         [items removeObjectAtIndex:index];
         [_prefs setObject:items forKey:PrefProfiles];
-        _fileHint=@"已从方案列表中移除。当前设置不变。";
+        _fileHint=KZL(profileRemoved);
     } else if (index!=NSNotFound && ([op isEqual:@"load"] || [op isEqual:@"enable"])) {
         BOOL enable=[op isEqual:@"enable"];
         NSDictionary *settings=items[index][@"settings"];
@@ -897,7 +901,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
         if (!loadProfile(_prefs,settings)) { [self report:KZ_INVALID];return; }
         [_prefs setObject:name forKey:PrefSelection];
         _rules=storedRules(_prefs);
-        _fileHint=[NSString stringWithFormat:@"已载入“%@”。",name];
+        _fileHint=[NSString stringWithFormat:KZL(profileLoaded),name];
         if (enable) {
             [self refreshProfiles];
             [self startPreset:KZ_NONE seconds:0];return;
@@ -1101,7 +1105,7 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     if (![_launcher launchAndReturnError:NULL]) {
         [self finish:KZ_UNAUTHORIZED];return;
     }
-    _activity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"监测风扇控制会话"];
+    _activity=[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:KZL(activityReason)];
     _stopReason=KZ_OK;
     [self phase:Authorizing];[self setPolling:YES];
 }
@@ -1155,17 +1159,17 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     if (_activity) { [NSProcessInfo.processInfo endActivity:_activity];_activity=nil; }
     if ((reason==KZ_OK || reason==KZ_CANCELLED) && _stopReason==KZ_SLEEP) reason=KZ_SLEEP;
     if (_phase!=Idle && _phase!=Authorizing) {
-        NSString *text=@"恢复系统调速";
+        NSString *text=KZL(autoRestored);
         switch (reason) {
-            case KZ_RESTORE: case KZ_UNCONFIRMED: text=@"恢复状态未确认";break;
-            case KZ_EXPIRED: text=@"定时结束 · 恢复系统调速";break;
-            case KZ_SLEEP: text=@"系统睡眠 · 结束调速";break;
-            case KZ_SENSOR: text=@"读数缺失 · 结束调速";break;
-            case KZ_STALLED: text=@"转速异常 · 结束调速";break;
-            case KZ_HOT: text=_testing?@"温度或热压力升高 · 自检中止":@"热压力危急 · 交还系统";break;
-            case KZ_VERIFY: text=@"目标回读异常 · 结束调速";break;
+            case KZ_RESTORE: case KZ_UNCONFIRMED: text=KZL(restoreUnknown);break;
+            case KZ_EXPIRED: text=KZL(expired);break;
+            case KZ_SLEEP: text=KZL(sleep);break;
+            case KZ_SENSOR: text=KZL(missing);break;
+            case KZ_STALLED: text=KZL(stalled);break;
+            case KZ_HOT: text=_testing?KZL(testTooHot):KZL(critical);break;
+            case KZ_VERIFY: text=KZL(verify);break;
             case KZ_OK: case KZ_CANCELLED: break;
-            default: text=@"控制中止";break;
+            default: text=KZL(stoppedControl);break;
         }
         [self event:text];
     }
@@ -1179,10 +1183,10 @@ typedef enum { Idle, Authorizing, Starting, Active, Ending, Armed } Phase;
     [self phase:Idle];[self report:reason];
     if (reason==KZ_RESTORE || reason==KZ_UNCONFIRMED) {
         NSAlert *alert=[NSAlert new];
-        alert.messageText=@"无法确认自动调速已恢复";
-        alert.informativeText=@"请停止高负载任务并检查风扇状态。如仍不确定，请重新启动 Mac。";
+        alert.messageText=KZL(restoreWarning);
+        alert.informativeText=KZL(restoreAdvice);
         alert.alertStyle=NSAlertStyleCritical;
-        [alert addButtonWithTitle:@"知道了"];
+        [alert addButtonWithTitle:KZL(ok)];
         [NSApp activateIgnoringOtherApps:YES];[alert runModal];
     }
     if (_waitingForQuit) {

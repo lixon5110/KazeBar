@@ -1,3 +1,4 @@
+#import "KazeStrings.h"
 #import "Profiles.h"
 
 // Always reconstruct a small allow-listed document. A shared configuration
@@ -106,10 +107,10 @@ static NSDictionary *example(NSString *name,KzCurve curve,BOOL predict) {
 NSArray *profileLibrary(NSUserDefaults *prefs) {
     NSArray *saved=[prefs arrayForKey:PrefProfiles];
     if (validLibrary(saved)) return saved;
-    return @[example(@"游戏",(KzCurve){{45,54,63,72},{36,60,82,100}},YES),
-             example(@"剪辑",(KzCurve){{50,59,68,76},{32,55,80,100}},YES),
-             example(@"办公",kz_default_curve(),NO),
-             example(@"夜间",(KzCurve){{59,66,73,79},{22,42,70,100}},NO)];
+    return @[example(KZL(presetGaming),(KzCurve){{45,54,63,72},{36,60,82,100}},YES),
+             example(KZL(presetEditing),(KzCurve){{50,59,68,76},{32,55,80,100}},YES),
+             example(KZL(presetOffice),kz_default_curve(),NO),
+             example(KZL(presetNight),(KzCurve){{59,66,73,79},{22,42,70,100}},NO)];
 }
 
 NSData *exportSettings(NSUserDefaults *prefs) {

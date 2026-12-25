@@ -23,7 +23,7 @@ jobs:
             runner: ${{ inputs.apple_runner == 'macos-15' && 'macos-15' || 'macos-26' }}
           - { arch: x86_64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,20 +36,26 @@ jobs:
           test "$(uname -m)" = '${{ matrix.arch }}'
       - name: Run the protocol, safety and session suites
         run: make test
-      - name: Build, sign and verify the app
-        run: KAZE_TEST_GUI=1 bash Tools/build.sh ${{ matrix.arch }}
-      - name: Create and mount the installer
+      - name: Build, sign and test both language editions
+        run: |
+          for language in en zh-Hans; do
+            KAZE_TEST_GUI=1 bash Tools/build.sh "${{ matrix.arch }}" "$language"
+          done
+          cmp .build/${{ matrix.arch }}/{en,zh-Hans}/KazeBar.app/Contents/MacOS/KazeGuard
+      - name: Create, mount and launch both localized installers
         run: |
           python3 -m venv .build/packaging
           source .build/packaging/bin/activate
           python3 -m pip install 'dmgbuild==2.0.0'
-          KAZE_LAUNCH_TEST=1 bash Tools/package.sh ${{ matrix.arch }}
+          for language in en zh-Hans; do
+            KAZE_LAUNCH_TEST=1 bash Tools/package.sh "${{ matrix.arch }}" "$language"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: KazeBar-${{ matrix.arch }}
           path: |
             dist/*.dmg
-            .build/${{ matrix.arch }}/screens/*.png
+            .build/${{ matrix.arch }}/*/screens/*.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
